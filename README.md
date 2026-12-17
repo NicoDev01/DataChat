@@ -53,7 +53,7 @@ DataChat lässt die KI deshalb nicht antworten, sondern arbeiten. Sie schreibt S
 ## So entsteht eine Antwort
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Datei, Link oder Datenbank] --> B[Import und Normalisierung]
     B --> C[(DuckDB pro Sitzung)]
     B --> D[Profil und Datenqualität]
