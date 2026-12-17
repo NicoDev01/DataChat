@@ -61,7 +61,7 @@ def test_no_invented_amount_only_checks_first_line():
 
 def test_case_ids_are_unique():
     ids = [c.id for cases in ev.DATASETS.values() for c in cases]
-    assert len(ids) == len(set(ids)) == 51
+    assert len(ids) == len(set(ids)) == 69
 
 
 def test_number_words_count_as_values():
@@ -80,3 +80,15 @@ def test_rounded_values_match_by_shown_precision():
     assert not ev.mentions_value("3,0 % zurückgewiesen", 3.1238)
     assert ev.abstains().test("Die Daten nennen keine Person, die verantwortlich war.", "")
     assert ev.abstains().test("Die Daten enthalten keine Zufriedenheitsbefragung.", "")
+
+
+@pytest.mark.parametrize("text", [
+    "Aus den vorhandenen Daten lässt sich keine Person für die Retouren verantwortlich machen.",
+    "Die Kundenzufriedenheit lässt sich mit den vorhandenen Daten nicht direkt beurteilen.",
+])
+def test_abstain_recognizes_laesst_sich_nicht(text):
+    assert ev.abstains().test(text, "")
+
+
+def test_abstain_does_not_fire_on_answer_with_value():
+    assert not ev.abstains().test("Der Umsatz lässt sich klar benennen: 1,2 Mio. €.", "")

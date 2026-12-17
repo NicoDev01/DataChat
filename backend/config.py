@@ -35,6 +35,9 @@ MAX_TABLE_ROWS = int(os.environ.get("MAX_TABLE_ROWS", "500"))
 MAX_EXPORT_ROWS = int(os.environ.get("MAX_EXPORT_ROWS", "100000"))
 MAX_ROWS_FOR_LLM = int(os.environ.get("MAX_ROWS_FOR_LLM", "40"))
 MAX_AGENT_TOOL_STEPS = int(os.environ.get("MAX_AGENT_TOOL_STEPS", "8"))
+# Obergrenze je Modellantwort. Ohne Angabe reserviert OpenRouter die volle Ausgabelänge des Modells (bis 131.072
+# Tokens) und lehnt Anfragen ab, sobald das Guthaben dafür nicht reicht, auch wenn die Antwort viel kürzer wäre.
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "16000"))
 
 # CORS Origins
 _DEFAULT_ORIGINS = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174"

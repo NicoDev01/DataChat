@@ -360,6 +360,10 @@ def _ingest_csv_or_tsv(
             sep = csv.Sniffer().sniff(header, delimiters="\t;,|").delimiter
         except csv.Error:
             sep = "\x1f"  # Tabelle mit einer einzigen Spalte
+    if len(file_bytes) >= _LARGE_CSV_BYTES:
+        large = _ingest_large_csv(conn, text, sep, filename, existing_tables, checks)
+        if large:
+            return large
     try:
         reader = csv.reader(io.StringIO(text), delimiter=sep, strict=True)
         names = next(reader, [])
@@ -380,6 +384,146 @@ def _ingest_csv_or_tsv(
     if _register_dataframe(conn, tbl, df, checks) == 0:
         raise ValueError(f"Die Datei '{filename}' enthält keine auswertbaren Zeilen.")
     return [tbl]
+
+
+_LARGE_CSV_BYTES = int(os.environ.get("LARGE_CSV_MB", "20")) * 1024 * 1024
+_PLAIN_FLOAT = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+
+
+def _q(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _ingest_large_csv(conn: duckdb.DuckDBPyConnection, text: str, sep: str, filename: str,
+                      existing_tables: set[str], checks: list | None) -> list[str] | None:
+    """Große CSV-Dateien über DuckDB statt pandas: gleiche Regeln wie _drop_summary_rows und _clean_dataframe,
+    aber über ganze Spalten in SQL geprüft. Gibt None zurück, wenn ein Fall den bisherigen Weg braucht
+    (fehlerhafte Zeilen, Dollar- und Pfundangaben, Datumsangaben ohne festes Format)."""
+    names = next(csv.reader(io.StringIO(text.partition("\n")[0]), delimiter=sep), [])
+    if not names:
+        return None
+    raw = [f"c{i}" for i in range(len(names))]
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".csv", delete=False, newline="")
+    try:
+        handle.write(text)
+        handle.close()
+        columns = "{" + ", ".join(f"{_q(c)}: 'VARCHAR'" for c in raw) + "}"
+        try:
+            conn.execute(
+                f"CREATE TEMP TABLE _dc_raw AS SELECT * FROM read_csv({_q(Path(handle.name).as_posix())}, "
+                f"delim={_q(sep)}, header=true, quote='\"', escape='\"', auto_detect=false, strict_mode=true, "
+                f"null_padding=true, columns={columns})")
+        except duckdb.Error:
+            return None
+    finally:
+        os.unlink(handle.name)
+    try:
+        ph = _q(_PLACEHOLDER_RE.pattern)
+        pattern = _q(_SUMMARY_RE.pattern)
+        summary = " OR ".join(f"coalesce(regexp_full_match(trim({c}), {pattern}, 'i'), false)" for c in raw[:2])
+        conn.execute("CREATE TEMP TABLE _dc_base AS SELECT " + ", ".join(
+            f"CASE WHEN trim({c}) = '' OR regexp_full_match(trim({c}), {ph}, 'i') THEN NULL ELSE trim({c}) END AS {c}"
+            for c in raw) + f", ({summary}) AS _dc_sum FROM _dc_raw")
+        notes: list[dict] = []
+        hits, labels = conn.execute(
+            f"SELECT count(*), list(DISTINCT trim(x)) FILTER (WHERE regexp_full_match(trim(x), {pattern}, 'i')) "
+            f"FROM (SELECT unnest([{', '.join(raw[:2])}]) AS x FROM _dc_raw WHERE {summary})").fetchone()
+        if hits:  # wie _drop_summary_rows
+            rows = conn.execute("SELECT count(*) FROM _dc_base WHERE _dc_sum").fetchone()[0]
+            conn.execute("DELETE FROM _dc_base WHERE _dc_sum")
+            notes.append(dict(column=str(names[0]), kind="summary",
+                              sample=f"{rows} Summenzeile(n) „{', '.join(sorted(labels))}“ nicht übernommen"))
+        conn.execute("DELETE FROM _dc_base WHERE " + " AND ".join(f"{c} IS NULL" for c in raw))
+        counts = conn.execute("SELECT " + ", ".join(f"count({c})" for c in raw) + " FROM _dc_base").fetchone()
+        if not any(counts):
+            return None
+        kept = [(c, n) for c, n in zip(raw, names) if counts[raw.index(c)]]
+        pct = conn.execute("SELECT " + ", ".join(f"coalesce(bool_and(ends_with({c}, '%')), false)" for c, _ in kept)
+                           + " FROM _dc_base").fetchone()
+        seen: set[str] = set()
+        select: list[str] = []
+        review: list[dict] = notes
+        for idx, ((c, original), percent) in enumerate(zip(kept, pct)):
+            col = _unique_name(sanitize_identifier(str(original), fallback=f"spalte_{idx + 1}"), seen)
+            expr = _large_csv_column(conn, c, col, percent, seen, review)
+            if expr is None:
+                return None
+            select.append(expr)
+        tbl = _unique_name(sanitize_identifier(Path(filename).stem, "tabelle"), existing_tables)
+        conn.execute(f'CREATE TABLE "{tbl}" AS SELECT {", ".join(select)} FROM _dc_base')
+        if checks is not None:
+            checks.extend(dict(table=tbl, **item) for item in review)
+        return [tbl]
+    finally:
+        conn.execute("DROP TABLE IF EXISTS _dc_raw")
+        conn.execute("DROP TABLE IF EXISTS _dc_base")
+
+
+def _large_csv_column(conn: duckdb.DuckDBPyConnection, c: str, col: str, percent: bool, seen: set[str],
+                      review: list[dict]) -> str | None:
+    """SQL-Ausdruck für eine Spalte nach den Regeln von _try_convert_series_date und _try_convert_series_numeric."""
+    alias = lambda name: '"' + name.replace('"', '""') + '"'  # noqa: E731
+    sample = [r[0] for r in conn.execute(f"SELECT {c} FROM _dc_base WHERE {c} IS NOT NULL LIMIT 30").fetchall()]
+    for pat, fmt, has_time in _DATE_FORMATS:
+        if sum(1 for v in sample if pat.match(v)) / len(sample) >= 0.85:
+            conv = f"TRY_STRPTIME({c}, {_q(fmt)})" if fmt else f"TRY_CAST({c} AS TIMESTAMP)"
+            ok = conn.execute(f"SELECT count({c}) = count({conv}) FROM _dc_base").fetchone()[0]
+            if ok:
+                return f"{conv}{'' if has_time else '::DATE'} AS {alias(col)}"
+            break  # wie im pandas-Weg: das erste passende Format entscheidet
+    else:
+        if _DATE_COL_HINT_RE.search(col) and all(re.search(r"[-./]", v) for v in sample):
+            return None  # freie Datumserkennung (dateutil) gibt es nur im pandas-Weg
+    e = f"trim(left({c}, length({c}) - 1))" if percent else c
+    x = (f"replace(replace(trim(regexp_replace({e}, {_q(_CURRENCY_RE.pattern)}, '', 'gi')), chr(160), ''), ' ', '')")
+    de, en = (f"regexp_full_match({x}, {_q(r.pattern)})" for r in (_DE_NUMBER_RE, _EN_NUMBER_RE))
+    flags = conn.execute(
+        f"SELECT bool_or(regexp_full_match({e}, '0\\d+')), bool_and(regexp_full_match({e}, '[+-]?\\d+')), "
+        f"bool_and(regexp_full_match({e}, {_q(_PLAIN_FLOAT)})), bool_or(regexp_matches({e}, 'USD|GBP|[$£]', 'i')), "
+        f"bool_and({de} OR {en}), count({e}) = count(TRY_CAST({e} AS BIGINT)), "
+        f"list(DISTINCT upper(regexp_extract({c}, {_q(_CURRENCY_RE.pattern)}, 0, 'i'))) "
+        f"FILTER (WHERE regexp_matches({c}, {_q(_CURRENCY_RE.pattern)}, 'i')), "
+        f"bool_and(regexp_full_match({c}, '[+-]?[1-9]\\d{{0,2}}\\.\\d{{3}}')), "
+        f"first({c} ORDER BY rowid) FILTER (WHERE {c} IS NOT NULL) "
+        f"FROM _dc_base").fetchone()
+    lead0, is_int, plain, usd, parsed, int_fits, currencies, thousands, first = flags
+    suffix = "_pct" if percent else ""
+    if lead0:
+        value = None
+    elif is_int:
+        value = f"CAST({e} AS BIGINT)" if int_fits else None
+    elif plain:
+        value = f"CAST({e} AS DOUBLE)"
+    elif usd:
+        return None  # Dollar- und Pfundangaben je Wert im pandas-Weg
+    elif parsed:
+        value = (f"CASE WHEN {de} THEN CAST(replace(replace({x}, '.', ''), ',', '.') AS DOUBLE) "
+                 f"ELSE CAST(replace({x}, ',', '') AS DOUBLE) END")
+    else:
+        value = None
+    if value is not None and not is_int:
+        codes = {_CURRENCY_CODES.get(code, code) for code in (currencies or [])}
+        if len(codes) > 1 or (codes and percent):
+            review.append(dict(column=col, kind="mixed", sample=", ".join(sorted(codes))))
+            value = None
+        elif codes and codes != {"EUR"}:
+            suffix = "_" + next(iter(codes)).lower()
+    if value is None:
+        return f"{c} AS {alias(col)}"
+    if not suffix and thousands:
+        review.append(dict(column=col, kind="thousands", sample=first, current=first.replace(".", ","),
+                           alternative=first.replace(".", "")))
+    name = col
+    if suffix and not col.endswith(suffix):
+        name = _unique_name(col[:64 - len(suffix)], seen, suffix)
+    if (not name.endswith("_pct") and re.search(r"quote|prozent|anteil|percent|rabatt|_rate$", name, re.I)):
+        share = conn.execute(f"SELECT bool_and({value} BETWEEN 0 AND 1) AND bool_or({value} > 0), "
+                             f"first({value} ORDER BY rowid) FILTER (WHERE {value} > 0) FROM _dc_base").fetchone()
+        if share[0]:
+            v = float(share[1])
+            review.append(dict(column=name, kind="percent", sample=str(v).replace(".", ","),
+                               current=f"{v:g} %".replace(".", ","), alternative=f"{v * 100:g} %".replace(".", ",")))
+    return f"{value} AS {alias(name)}"
 
 
 def _ingest_excel(

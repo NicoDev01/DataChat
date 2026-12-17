@@ -17,6 +17,10 @@ from sqlglot import exp
 from services.storage import open_readonly
 
 _GROUPING_RE = re.compile(r"kategorie|gruppe|branche|sparte|segment|typ$", re.I)
+_YEAR_RE = re.compile(r"strftime\s*\([^)]*'%Y'\s*\)|\byear\s*\(|date_trunc\s*\(\s*'year'|date_part\s*\(\s*'year'"
+                      r"|extract\s*\(\s*year", re.I)
+_MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                "November", "Dezember"]
 _MONTH_RE = re.compile(r"date_trunc\s*\(\s*'month'|strftime\s*\([^)]*%m|\bmonth\s*\(|date_part\s*\(\s*'month'|'%Y-%m'", re.I)
 
 
@@ -37,6 +41,7 @@ def query_hints(session_id: str, meta: dict[str, Any], sql: str, columns: list[s
     hints += _fan_out(tree, tables, meta.get("profile", {}).get("relationships", []))
     hints += _average_of_percentages(tree)
     hints += _incomplete_month(sql, tree, tables)
+    hints += _incomplete_year(sql, tree, tables, columns, rows)
     hints += _unlinked_table(tree, tables, meta.get("profile", {}).get("relationships", []))
     return hints
 
@@ -131,6 +136,53 @@ def _incomplete_month(sql: str, tree: exp.Expression, tables: dict[str, dict]) -
                 return [f"Der letzte Monat {last:%m/%Y} ist unvollständig (Daten in {table}.{name} bis {last:%Y-%m-%d}). "
                         "Vergleiche ihn nicht direkt mit vollen Monaten oder sag das in der Antwort."]
     return []
+
+
+def _years_in(sql: str, columns: list[str], rows: list[list[Any]]) -> set[int]:
+    """Jahre, die eine Abfrage auswertet: Jahreszahlen als Literale im SQL und Jahresspalten im Ergebnis."""
+    years = {int(y) for y in re.findall(r"(?<![\d-])((?:19|20)\d\d)(?![\d-])", sql)}
+    for idx in range(len(columns)):
+        values = [r[idx] for r in rows if idx < len(r) and r[idx] is not None]
+        found = {int(str(v)[:4]) for v in values if re.fullmatch(r"(?:19|20)\d\d(?:-\d\d(?:-\d\d.*)?)?", str(v))}
+        if values and len(found) and all(re.fullmatch(r"(?:19|20)\d\d(?:-\d\d(?:-\d\d.*)?)?", str(v)) for v in values):
+            years |= found
+    return years
+
+
+def _incomplete_year(sql: str, tree: exp.Expression, tables: dict[str, dict], columns: list[str],
+                     rows: list[list[Any]]) -> list[str]:
+    """Jahresauswertung, obwohl die Daten im ausgewerteten letzten Jahr vor Jahresende enden. Das Datenende kommt
+    aus allen Tabellen, weil Monatstabellen ihre Monate oft als Monatsersten speichern und das Ende dort nicht zu
+    sehen ist. Spalten, die über das ausgewertete Jahr hinausreichen (z. B. Lieferdatum), zählen nicht."""
+    if not _YEAR_RE.search(sql):
+        return []
+    used = {t.name for t in tree.find_all(exp.Table)}
+    if not any(c.get("is_temporal") for t in used for c in tables.get(t, {}).values()):
+        return []
+    years = _years_in(sql, columns, rows)
+    if not years:
+        return []
+    year = max(years)
+    ends = []
+    for table, cols in tables.items():
+        for name, col in cols.items():
+            if not col.get("is_temporal") or not col.get("max"):
+                continue
+            try:
+                last = date.fromisoformat(str(col["max"])[:10])
+            except ValueError:
+                continue
+            if last.year == year and last.day != 1:  # Monatserster sagt nichts darüber, wie weit der Monat reicht
+                ends.append((last, table, name))
+    if not ends:
+        return []
+    last, table, name = max(ends)
+    if last.month == 12 and last.day >= 29:
+        return []
+    same = {1: f"1. bis {last.day}. Januar", 2: "Januar"}.get(last.month, f"Januar bis {_MONTH_NAMES[last.month - 2]}")
+    return [f"Das Jahr {last.year} ist unvollständig: Die Daten enden am {last:%Y-%m-%d} ({table}.{name}). Vergleiche "
+            f"{last.year} mit dem Vorjahr nur über dieselben Monate ({same}) und stelle diesen Vergleich an den Anfang "
+            "der Antwort. Den Jahreswert nur mit diesem Hinweis nennen."]
 
 
 def _unlinked_table(tree: exp.Expression, tables: dict[str, dict], relationships: list[dict]) -> list[str]:

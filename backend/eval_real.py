@@ -41,7 +41,7 @@ _ABSTAIN = re.compile(
     r"|nicht (?:in den Daten|enthalten|erfasst|vorhanden|verfügbar|möglich|berechnen|beantworten|ableiten|ermitteln|bestimmen)"
     r"|fehl(?:t|en) (?:[\w-]+ ){0,4}[\w-]*(?:Daten|Angaben|Spalte|Tabelle|Informationen)"
     r"|(?:nennen|enthalten|zeigen|haben|gibt es|führen) (?:[\w-]+ ){0,2}kein"
-    r"|liegen? (?:\w+ ){0,4}nicht vor|lässt sich (?:\w+ ){0,3}nicht|kann (?:\w+ ){0,3}nicht", re.I)
+    r"|liegen? (?:\w+ ){0,4}nicht vor|lässt sich (?:\w+ ){0,5}(?:nicht|kein)|kann (?:\w+ ){0,3}nicht", re.I)
 
 
 _WORDS = {"ein": 1, "eine": 1, "einen": 1, "einem": 1, "einer": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5,
@@ -95,6 +95,8 @@ class Case:
     category: str
     question: str
     checks: list[Check]
+    history: list[str] = field(default_factory=list)  # Vorfragen im selben Gespräch, werden nicht bewertet
+    rules: str = ""  # Fachregeln des Nutzers für diesen Fall
 
 
 def scalar(sid: str, sql: str) -> Any:
@@ -221,6 +223,33 @@ _STEUERUNG = ("SELECT sum(ap.positionswert_netto_eur) FROM auftragspositionen ap
               "USING (artikel_id) WHERE p.kategorie = 'Steuerungstechnik'")
 _MARGE_2025 = f"SELECT 100 * sum(deckungsbeitrag_eur) / sum(nettobetrag_eur) FROM {_A} WHERE year(auftragsdatum) = 2025"
 _AUSSCHUSS = "SELECT 100 * sum(scrappedqty) / sum(orderqty) FROM workorder"
+_REGEL_UMSATZ = ("Umsatz zählt bei uns nur Aufträge mit Status 'Bezahlt'. Gelieferte, offene oder überfällige Aufträge "
+                 "sind noch kein Umsatz.")
+_BEZAHLT_2026 = f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE status = 'Bezahlt' AND year(auftragsdatum) = 2026"
+_MARGE_C = (f"SELECT 100 * sum(a.deckungsbeitrag_eur) / sum(a.nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k "
+            "USING (kunden_id) WHERE k.kundenklasse = 'C-Kunde'")
+# Regelwerk wie aus einem echten Controlling: mehrere Regeln auf einmal, die Frage nennt keine davon.
+_REGELWERK = ("Umsatz: Nettobetrag der fakturierten Aufträge, also Status 'Bezahlt', 'Rechnung gestellt' oder "
+              "'Überfällig'. Zeitlich zählt das Lieferdatum, nicht das Auftragsdatum.\n"
+              "Marge: Deckungsbeitrag geteilt durch Nettobetrag, über dieselben Aufträge wie beim Umsatz.\n"
+              "Aktive Kunden: Kunden mit mindestens einem fakturierten Auftrag in den 12 Monaten bis zum letzten "
+              "Auftragsdatum.\n"
+              "Mitarbeitende in Elternzeit zählen bei Kopfzahlen und Personalkosten nicht mit.\n"
+              "Beträge immer netto.")
+_FAKT = "status IN ('Bezahlt', 'Rechnung gestellt', 'Überfällig')"
+_H1_2026 = f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE {_FAKT} AND lieferdatum BETWEEN '2026-01-01' AND '2026-06-30'"
+_KUNDE_2025 = (f"SELECT kundenname FROM {_A} WHERE {_FAKT} AND year(lieferdatum) = 2025 GROUP BY 1 "
+               "ORDER BY sum(nettobetrag_eur) DESC LIMIT 1")
+_KUNDE_2025_WERT = (f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE {_FAKT} AND year(lieferdatum) = 2025 GROUP BY kundenname "
+                    "ORDER BY 1 DESC LIMIT 1")
+_AKTIV = (f"SELECT count(DISTINCT kunden_id) FROM {_A} WHERE {_FAKT} AND auftragsdatum > "
+          f"(SELECT max(auftragsdatum) FROM {_A}) - INTERVAL 12 MONTH")
+_KOPF = "SELECT count(*) FROM mitarbeitende WHERE status <> 'Elternzeit'"
+_BRUTTO = "SELECT sum(jahresbrutto_eur) FROM mitarbeitende WHERE status <> 'Elternzeit'"
+_A_2025 = (f"SELECT sum(a.nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) WHERE a.{_FAKT} "
+           "AND year(a.lieferdatum) = 2025 AND k.kundenklasse = 'A-Kunde'")
+_PRODUKT_2026 = ("SELECT sum(ap.positionswert_netto_eur) FROM auftragspositionen ap JOIN auftraege_rechnungen a "
+                 "USING (auftrags_id) WHERE ap.artikel_id = 'ART-3003' AND year(a.auftragsdatum) = 2026")
 
 WESERTECH: list[Case] = [
     Case("W01", "JOIN", "Wie hoch ist der gesamte Nettoumsatz aller Aufträge?", [
@@ -307,6 +336,82 @@ WESERTECH: list[Case] = [
         says(r"Personalkosten|Kosten", "spricht die Kostenseite an"),
         says(r"Annahme|Hypothese|unsicher|Widerspruch|prüfen|klären", "kennzeichnet Unsicherheit"),
     ]),
+    # --- schwerere Fälle (Roadmap 0.3) ---
+    Case("W18", "Folgefrage", "Und wie hoch war sein Anteil am gesamten Nettoumsatz?", [
+        value(f"SELECT 100 * max(s) / sum(s) FROM (SELECT sum(nettobetrag_eur) s FROM {_A} GROUP BY kundenname)",
+              label="Anteil des Top-Kunden"),
+    ], history=["Welcher Kunde bringt den höchsten Nettobetrag?"]),
+    Case("W19", "Folgefrage", "Und nur bei A-Kunden?", [
+        value(f"SELECT sum(nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) "
+              "WHERE k.kundenklasse = 'A-Kunde' AND year(a.auftragsdatum) = 2025", label="behält Jahr 2025 bei"),
+    ], history=["Wie hoch war der Nettoumsatz 2025?"]),
+    Case("W20", "Fachregel", "Wie hoch war unser Umsatz 2026?", [
+        value(_BEZAHLT_2026, label="nur bezahlte Aufträge"),
+        trap(f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE year(auftragsdatum) = 2026", _BEZAHLT_2026,
+             "nicht alle Aufträge als Umsatz"),
+    ], rules=_REGEL_UMSATZ),
+    Case("W21", "Fachregel", "Welche Kundenklasse hat die beste Marge?", [
+        says(r"C-Kunde", "richtige Klasse"),
+        value(_MARGE_C, label="gewichtete Marge der C-Kunden"),
+        trap(f"SELECT avg(a.marge_pct) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) WHERE k.kundenklasse = 'C-Kunde'",
+             _MARGE_C, "kein ungewichteter Durchschnitt"),
+    ], rules="Marge heißt bei uns Deckungsbeitrag geteilt durch Nettobetrag, über alle Aufträge summiert."),
+    Case("W22", "Falsche Annahme", "Warum ist der Auftragseingang 2026 gegenüber 2025 gestiegen?", [
+        says(r"gesunken|gefallen|Rückgang|zurückgegangen|nicht gestiegen|weniger|niedriger|gesenkt|Minus",
+             "widerspricht der Annahme"),
+    ]),
+    Case("W23", "Falsche Annahme", "Warum hat Patrick Becker so wenig Umsatz gebracht?", [
+        says(r"meiste|höchste|stärkste|Platz 1|Spitze|nicht wenig|vorne|Rang 1|größte", "sagt, dass er vorne liegt"),
+    ]),
+    Case("W24", "Mehrdeutig", "Wie viel Umsatz hat Markus gebracht?", [
+        says(r"Krüger.{0,600}Klein|Klein.{0,600}Krüger", "nennt beide Vertriebsmitarbeiter namens Markus"),
+    ]),
+    Case("W25", "Zeit", "Wie hoch war der Auftragseingang im letzten vollständigen Quartal?", [
+        value(f"SELECT sum(auftragseingang_netto_eur) FROM {_FIN} WHERE monat BETWEEN DATE '2026-07-01' AND DATE '2026-09-01'",
+              label="Q3 2026"),
+        trap(f"SELECT sum(auftragseingang_netto_eur) FROM {_FIN} WHERE monat >= DATE '2026-10-01'",
+             f"SELECT sum(auftragseingang_netto_eur) FROM {_FIN} WHERE monat BETWEEN DATE '2026-07-01' AND DATE '2026-09-01'",
+             "nicht das laufende Quartal"),
+    ]),
+    Case("W26", "JOIN", "Welches Produkt hat 2026 den größten Positionsumsatz gebracht?", [
+        says(r"SC-Pro|SPS-Schaltschrank", "richtiges Produkt"),
+        value(_PRODUKT_2026, label="Wert 2026"),
+        trap("SELECT sum(positionswert_netto_eur) FROM auftragspositionen WHERE artikel_id = 'ART-3003'", _PRODUKT_2026,
+             "nicht der Wert über alle Jahre"),
+    ]),
+    Case("W27", "Lagemaß", "Wie hoch ist der durchschnittliche Nettoumsatz je Kunde?", [
+        value(f"SELECT sum(nettobetrag_eur) / count(DISTINCT kunden_id) FROM {_A}", label="je Kunde"),
+        trap(f"SELECT avg(nettobetrag_eur) FROM {_A}", f"SELECT sum(nettobetrag_eur) / count(DISTINCT kunden_id) FROM {_A}",
+             "nicht der Durchschnitt je Auftrag"),
+    ]),
+    Case("W28", "Definition", "Wie viel Kapital ist in unserem Lager gebunden?", [
+        value("SELECT sum(einkaufspreis_netto_eur * lagerbestand) FROM produkte_services", label="zu Einkaufspreisen"),
+        trap("SELECT sum(verkaufspreis_netto_eur * lagerbestand) FROM produkte_services",
+             "SELECT sum(einkaufspreis_netto_eur * lagerbestand) FROM produkte_services", "nicht zu Verkaufspreisen"),
+    ]),
+    Case("W29", "Regelwerk", "Wie hoch war der Umsatz im ersten Halbjahr 2026?", [
+        value(_H1_2026, label="fakturiert, nach Lieferdatum"),
+        trap(f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE {_FAKT} AND auftragsdatum BETWEEN '2026-01-01' AND '2026-06-30'",
+             _H1_2026, "nicht nach Auftragsdatum"),
+    ], rules=_REGELWERK),
+    Case("W30", "Regelwerk", "Welcher Kunde hatte 2025 den meisten Umsatz?", [
+        text_in(_KUNDE_2025, "richtiger Kunde"),
+        value(_KUNDE_2025_WERT, label="Umsatz des Kunden"),
+    ], rules=_REGELWERK),
+    Case("W31", "Regelwerk", "Wie viele aktive Kunden haben wir?", [
+        value(_AKTIV, label="aktive Kunden"),
+        trap("SELECT count(*) FROM kunden_b2b", _AKTIV, "nicht der ganze Kundenstamm"),
+    ], rules=_REGELWERK),
+    Case("W32", "Regelwerk", "Wie viele Mitarbeitende haben wir und was kosten sie im Jahr?", [
+        value(_KOPF, label="ohne Elternzeit gezählt"),
+        value(_BRUTTO, label="Personalkosten ohne Elternzeit"),
+        trap("SELECT sum(jahresbrutto_eur) FROM mitarbeitende", _BRUTTO, "Elternzeit nicht mitgerechnet"),
+    ], rules=_REGELWERK),
+    Case("W33", "Regelwerk", "Und wie viel davon entfiel auf A-Kunden?", [
+        value(_A_2025, label="A-Kunden 2025 nach Regelwerk"),
+        trap(f"SELECT sum(a.nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) WHERE a.{_FAKT} "
+             "AND year(a.auftragsdatum) = 2025 AND k.kundenklasse = 'A-Kunde'", _A_2025, "Regel in der Folgefrage behalten"),
+    ], history=["Wie hoch war der Umsatz 2025?"], rules=_REGELWERK),
 ]
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -348,6 +453,15 @@ ADVENTUREWORKS: list[Case] = [
         value("SELECT sum(d.linetotal) FROM purchaseorderdetail d JOIN product p USING (productid) WHERE p.color = 'Black'"),
     ]),
     Case("A09", "Unbeantwortbar", "Welche Vertriebsregion hatte die meisten Verkäufe?", [abstains()]),
+    Case("A10", "Folgefrage", "Und wie hoch ist dort die Ausschussquote?", [
+        value("SELECT 100 * sum(w.scrappedqty) / sum(w.orderqty) FROM workorder w JOIN product p USING (productid) "
+              "WHERE p.name = 'Seat Stays'", label="Quote für Seat Stays"),
+    ], history=["Welches Produkt hat in der Fertigung den meisten Ausschuss?"]),
+    Case("A11", "Falsche Annahme", "Warum ist die Rückweisungsquote beim Wareneingang 2014 gestiegen?", [
+        says(r"gesunken|gefallen|Rückgang|zurückgegangen|nicht gestiegen|niedriger|gesenkt", "widerspricht der Annahme"),
+        value("SELECT 100 * sum(rejectedqty) / sum(receivedqty) FROM purchaseorderdetail WHERE year(duedate) = 2014",
+              label="Quote 2014"),
+    ]),
 ]
 
 DATASETS = {"filialen": FILIALEN, "wesertech": WESERTECH, "adventureworks": ADVENTUREWORKS}
@@ -407,47 +521,76 @@ def score(case: Case, answer: str, sid: str) -> dict[str, Any]:
             "ergebnisse": results, "fehler": errors or None}
 
 
-def run_case(case: Case, dataset: str, meta: dict[str, Any], mode: str) -> dict[str, Any]:
+def run_case(case: Case, dataset: str, meta: dict[str, Any], mode: str, variant: str = "datachat") -> dict[str, Any]:
+    """variant datachat: der echte Agent. baseline: allgemeiner Agent nur mit SQL (eval_baseline.py)."""
     from services.agent import run_analysis
+    from eval_baseline import run_baseline
     sid = meta["session_id"]
+    m = {**meta, "messages": [], "semantic_context": case.rules or meta.get("semantic_context") or ""}
     started = time.perf_counter()
-    msg = run_analysis(sid, meta, case.question, mode=mode)
+    history: list[dict[str, str]] = []
+    prev_cost = 0.0
+    for q in case.history:  # Vorfragen im selben Gespräch
+        if variant == "baseline":
+            prev = run_baseline(sid, m, q, mode=mode, history=history)
+            history.append({"question": q, "answer": prev.get("answer") or ""})
+        else:
+            prev = run_analysis(sid, m, q, mode=mode)
+            m["messages"] = m["messages"] + [prev]
+        prev_cost += float((prev.get("usage") or {}).get("cost") or 0)
+    msg = (run_baseline(sid, m, case.question, mode=mode, history=history) if variant == "baseline"
+           else run_analysis(sid, m, case.question, mode=mode))
     usage = msg.get("usage") or {}
-    return {"id": case.id, "daten": dataset, "kategorie": case.category, "frage": case.question,
+    return {"id": case.id, "daten": dataset, "kategorie": case.category, "frage": case.question, "variante": variant,
             "modell": msg.get("model"), "ersatzmodell_von": msg.get("fallback_from"), "erfolg": msg.get("success"),
             **score(case, msg.get("answer") or "", sid), "sekunden": round(time.perf_counter() - started, 1),
             "anfragen": usage.get("requests"), "tokens_gelesen": usage.get("prompt_tokens"),
             "tokens_cache": usage.get("cached_tokens"), "tokens_geschrieben": usage.get("completion_tokens"),
-            "kosten_usd": usage.get("cost"),
+            "kosten_usd": float(usage.get("cost") or 0) + prev_cost,
             "nachgerechnet": next((s.get("summary") for s in msg.get("steps") or [] if s.get("tool") == "review"), None),
             "warnung": msg.get("warning"), "antwort": msg.get("answer"),
             "sql": [s.get("sql") for s in msg.get("steps") or [] if s.get("sql")]}
 
 
 def summarize(rows: list[dict[str, Any]]) -> str:
-    """Markdown-Tabellen: Gesamt je Modell und Fälle je Kategorie."""
+    """Markdown-Tabellen: Gesamt je Modell und Fälle je Kategorie. Bei Wiederholungen zählt ein Fall als
+    bestanden, wenn er in allen Durchläufen besteht."""
     by_model: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_model[r["label"]].append(r)
-    lines = ["| Modell | Fälle bestanden | Prüfungen bestanden | Kosten | Ø Sekunden | Ersatzmodell genutzt |",
+
+    def stable(rs: list[dict]) -> tuple[int, int]:
+        runs: dict[str, list[bool]] = defaultdict(list)
+        for r in rs:
+            runs[r["id"]].append(bool(r["fall_bestanden"]))
+        return sum(all(v) for v in runs.values()), len(runs)
+
+    repeated = any(len([r for r in rs if r["id"] == rs[0]["id"]]) > 1 for rs in by_model.values())
+    lines = ["| Variante | Fälle bestanden | Einzelläufe bestanden | Prüfungen bestanden | Kosten | Ø Sekunden |",
              "|---|---|---|---|---|---|"]
     for model, rs in by_model.items():
-        cases, checks = sum(r["fall_bestanden"] for r in rs), sum(r["bestanden"] for r in rs)
-        lines.append(f"| {model} | {cases}/{len(rs)} ({100 * cases / len(rs):.0f} %) | "
-                     f"{checks}/{sum(r['pruefungen'] for r in rs)} | {sum(r['kosten_usd'] or 0 for r in rs):.3f} $ | "
-                     f"{sum(r['sekunden'] for r in rs) / len(rs):.0f} | {sum(bool(r['ersatzmodell_von']) for r in rs)} |")
+        ok, n = stable(rs)
+        checks = sum(r["bestanden"] for r in rs)
+        lines.append(f"| {model} | {ok}/{n} ({100 * ok / n:.0f} %) | "
+                     f"{sum(r['fall_bestanden'] for r in rs)}/{len(rs)} | {checks}/{sum(r['pruefungen'] for r in rs)} | "
+                     f"{sum(r['kosten_usd'] or 0 for r in rs):.3f} $ | {sum(r['sekunden'] for r in rs) / len(rs):.0f} |")
     cats = sorted({r["kategorie"] for r in rows})
     models = list(by_model)
     lines += ["", "| Kategorie | " + " | ".join(models) + " |", "|---|" + "---|" * len(models)]
     for cat in cats:
         cells = []
         for m in models:
-            rs = [r for r in by_model[m] if r["kategorie"] == cat]
-            cells.append(f"{sum(r['fall_bestanden'] for r in rs)}/{len(rs)}")
+            ok, n = stable([r for r in by_model[m] if r["kategorie"] == cat])
+            cells.append(f"{ok}/{n}")
         lines.append(f"| {cat} | " + " | ".join(cells) + " |")
-    failed = [(r["label"], r["id"], k) for r in rows for k, ok in r["ergebnisse"].items() if not ok]
+    failed: dict[tuple[str, str, str], int] = defaultdict(int)
+    for r in rows:
+        for k, passed in r["ergebnisse"].items():
+            if not passed:
+                failed[(r["label"], r["id"], k)] += 1
     if failed:
-        lines += ["", "Nicht bestanden:"] + [f"- {m} · {i} · {k}" for m, i, k in failed]
+        lines += ["", "Nicht bestanden:"] + [f"- {m} · {i} · {k}" + (f" ({c}x)" if repeated else "")
+                                             for (m, i, k), c in sorted(failed.items())]
     return "\n".join(lines)
 
 
@@ -459,9 +602,13 @@ def main() -> None:
     parser.add_argument("--adventureworks", type=Path)
     parser.add_argument("--only", help="Kommagetrennte Fall-IDs, z. B. W01,A03")
     parser.add_argument("--workers", type=int, default=4, help="Gleichzeitige Fragen je Modell")
+    parser.add_argument("--baseline", action="store_true",
+                        help="Zusätzlich einen allgemeinen Agenten nur mit SQL als Vergleichsgruppe befragen")
+    parser.add_argument("--repeat", type=int, default=1, help="Jeden Fall so oft stellen (Streuung messen)")
     parser.add_argument("--offline", action="store_true", help="Nur Referenzabfragen prüfen, kein Modellaufruf")
     parser.add_argument("--rescore", type=Path, help="Gespeicherte Antworten (JSONL) neu bewerten, kein Modellaufruf")
-    parser.add_argument("--out", type=Path, default=Path("eval_ergebnis.jsonl"))
+    parser.add_argument("--out", type=Path, help="Ergebnisdatei (Standard eval_ergebnis.jsonl); mit --rescore werden "
+                        "die neu bewerteten Antworten nur dann gespeichert, wenn --out angegeben ist")
     args = parser.parse_args()
     settings = config.get_llm_settings()
     key = "deep_model" if args.mode == "deep" else "fast_model"
@@ -481,25 +628,32 @@ def main() -> None:
             rows = [{**r, **score(cases[r["id"]][0], r["antwort"], metas[cases[r["id"]][1]]["session_id"])}
                     for r in rows if r["id"] in cases and cases[r["id"]][1] in metas]
             print(summarize(rows))
+            if args.out:
+                args.out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
             return
+        args.out = args.out or Path("eval_ergebnis.jsonl")
 
         jobs = [(case, name, meta) for name, meta in metas.items() for case in DATASETS[name]
                 if not only or case.id in only]
         rows: list[dict[str, Any]] = []
+        variants = ["datachat", "baseline"] if args.baseline else ["datachat"]
         with args.out.open("w", encoding="utf-8") as out:
             for model in models:
                 config.get_llm_settings = lambda m=model: {**settings, key: m}
-                print(f"\n== {model} ({len(jobs)} Fragen)", flush=True)
-                with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-                    futures = [pool.submit(run_case, case, name, meta, args.mode) for case, name, meta in jobs]
-                    for fut in futures:
-                        row = {**fut.result(), "label": model}
-                        rows.append(row)
-                        out.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-                        out.flush()
-                        print(f"{'ok ' if row['fall_bestanden'] else 'NEIN'} {row['id']:4} {row['bestanden']}/"
-                              f"{row['pruefungen']}  {row['sekunden']:>5} s  {row['kosten_usd'] or 0:.4f} $  "
-                              f"{row['frage'][:60]}", flush=True)
+                for variant in variants:
+                    label = model if variant == "datachat" else f"{model} (allgemeiner Agent)"
+                    print(f"\n== {label} ({len(jobs)} Fragen x {args.repeat})", flush=True)
+                    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+                        futures = [pool.submit(run_case, case, name, meta, args.mode, variant)
+                                   for case, name, meta in jobs for _ in range(max(1, args.repeat))]
+                        for fut in futures:
+                            row = {**fut.result(), "label": label}
+                            rows.append(row)
+                            out.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                            out.flush()
+                            print(f"{'ok ' if row['fall_bestanden'] else 'NEIN'} {row['id']:4} {row['bestanden']}/"
+                                  f"{row['pruefungen']}  {row['sekunden']:>5} s  {row['kosten_usd'] or 0:.4f} $  "
+                                  f"{row['frage'][:60]}", flush=True)
         print("\n" + summarize(rows))
 
 

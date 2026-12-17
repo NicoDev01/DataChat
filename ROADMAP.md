@@ -36,8 +36,8 @@ Bewusst nicht übernommen: Den Gemini-Pfad auf das OpenAI-Format zusammenzulegen
 Ohne schwerere Fragen und einen Vergleich mit einem allgemeinen Agenten lässt sich weder eine Verbesserung noch der Vorsprung gegenüber Claude Code belegen. Deshalb kommt diese Phase zuerst.
 
 - [x] **0.1 Prüfsatz auf 51 Fälle ausbauen.** Drei Datensätze, Fallen, unbeantwortbare Fragen, mehrere Modelle, `--offline` und `--rescore`.
-- [ ] **0.2 Vergleichsgruppe „allgemeiner Agent“.** Gleiches Modell, nur `run_sql`, kurzer allgemeiner Prompt, keine Prüfregeln, keine Belegprüfung. Fertig, wenn `eval_real.py --baseline` beide Varianten nebeneinander ausgibt.
-- [ ] **0.3 Schwerere Fälle ergänzen**, bis die günstigen Modelle unter 80 % liegen:
+- [x] **0.2 Vergleichsgruppe „allgemeiner Agent“.** Gleiches Modell, nur `run_sql`, kurzer allgemeiner Prompt, keine Prüfregeln, keine Belegprüfung ([eval_baseline.py](backend/eval_baseline.py)). `eval_real.py --baseline` gibt beide Varianten nebeneinander aus. Ergebnis vom 17.12.2026 (siehe Messprotokoll): DataChat 92 % der Einzelantworten, allgemeiner Agent 89 %, bei 2,5-fachen Kosten. Der Vorsprung ist klein und mit DeepSeek sogar negativ. Er liegt bei Datenqualität, Statistik und Mehrdeutigkeit; bei unbeantwortbaren Fragen und falschen Annahmen ist DataChat schlechter. Das ist der wichtigste Befund für die weitere Reihenfolge.
+- [ ] **0.3 Schwerere Fälle ergänzen**, bis die günstigen Modelle unter 80 % liegen. Teilweise erledigt: 13 neue Fälle (Folgefragen, Fachregeln, falsche Annahmen, Namensgleichheit, Zeitraum, Zählebene), jetzt 64 Fälle. Es fehlen der Datensatz mit vielen Tabellen und die offenen Strategiefragen. DeepSeek V4.1 Flash besteht trotzdem 59 von 64, die Fälle sind also noch zu leicht.
   - Folgefragen über zwei bis drei Runden („und nur A-Kunden?“, „und im Vorjahr?“)
   - Fachdefinitionen, die vom Spaltennamen abweichen (Umsatz ohne Stornos, netto statt brutto, nur abgeschlossene Aufträge)
   - Fragen mit falscher Annahme („Warum ist der Umsatz 2026 gestiegen?“, obwohl er gefallen ist)
@@ -45,14 +45,14 @@ Ohne schwerere Fragen und einen Vergleich mit einem allgemeinen Agenten lässt s
   - ein Datensatz mit vielen Tabellen (mindestens 40), damit die Tabellenauswahl gefordert ist
   - offene Strategiefragen mit Bewertungsraster
 - [ ] **0.4 Bewertung offener Fragen.** Ein stärkeres Modell bewertet anhand eines festen Rasters (Kernbefunde genannt, Zahlen belegt, Unsicherheit benannt, Empfehlung von Befund getrennt). Getrennt von den harten Prüfungen ausweisen, weil die Bewertung durch ein Modell weniger verlässlich ist.
-- [ ] **0.5 Streuung messen.** Jeden Fall dreimal stellen und ausweisen, wie oft er besteht. Ein einzelner Lauf sagt bei 51 Fällen wenig.
+- [x] **0.5 Streuung messen.** `--repeat 3` stellt jeden Fall dreimal. Ein Fall gilt nur als bestanden, wenn alle Wiederholungen bestehen; die Einzelläufe werden daneben ausgewiesen.
 - [ ] **0.6 Öffentlicher Beispieldatensatz.** WeserTech gehört dir und bleibt privat. Für ein öffentliches Repo braucht es einen synthetischen deutschen Firmendatensatz mit denselben Fallen, damit andere den Prüfsatz nachrechnen können.
 
 ## Phase 1: Richtige Definitionen
 
 Der häufigste Fehler in der Praxis ist ausführbares SQL mit der falschen Definition. Herstellerstudien messen mit einer Kennzahlenschicht 17 bis 31 Prozentpunkte mehr Treffer. Das sind Anbieterzahlen. Sequeda et al. ([arXiv:2311.07509](https://arxiv.org/abs/2311.07509)) kommen unabhängig auf 16 % statt 54 % mit Ontologie.
 
-- [ ] **1.1 Kennzahlen-Definitionen je Datenquelle.** Für jede Kennzahl werden Name, SQL-Ausdruck, Tabelle, Zählebene, Standardfilter und Einheit gespeichert. Nach dem Import schlägt die KI Kennzahlen vor, der Nutzer bestätigt oder korrigiert sie. Der Agent muss bestätigte Kennzahlen verwenden, „Werte vergleichen“ ebenfalls. Vorher prüfen, ob [boring-semantic-layer](https://github.com/boringdata/boring-semantic-layer) (MIT, aktiv, baut auf Ibis auf) als Baustein passt oder die Abhängigkeit schwerer wäre als eine eigene JSON-Datei. Fertig, wenn die Definitionsfälle aus 0.3 deutlich besser abschneiden.
+- [ ] **1.1 Kennzahlen-Definitionen je Datenquelle.** Für jede Kennzahl werden Name, SQL-Ausdruck, Tabelle, Zählebene, Standardfilter und Einheit gespeichert. Nach dem Import schlägt die KI Kennzahlen vor, der Nutzer bestätigt oder korrigiert sie. Der Agent muss bestätigte Kennzahlen verwenden, „Werte vergleichen“ ebenfalls. Vorher prüfen, ob [boring-semantic-layer](https://github.com/boringdata/boring-semantic-layer) (MIT, aktiv, baut auf Ibis auf) als Baustein passt oder die Abhängigkeit schwerer wäre als eine eigene JSON-Datei. Fertig, wenn die Definitionsfälle aus 0.3 deutlich besser abschneiden. **Stand 17.12.2026: zurückgestellt.** Fünf neue Fälle mit einem Regelwerk aus fünf Regeln (W29 bis W33: Statusfilter, Lieferdatum statt Auftragsdatum, aktive Kunden, Elternzeit, Folgefrage) zeigen keinen Bedarf: DataChat hält die Freitext-Regeln in 41 von 45 Antworten ein, der allgemeine Agent in 43 von 45. boring-semantic-layer geprüft: MIT, aktiv, aber vor 1.0 und an Ibis gebunden, für einen SQL-Agenten ein großer Umbau. Wieder aufnehmen, wenn Nutzer Regeln über Sitzungen hinweg brauchen (2.3) oder Fälle mit Regeln scheitern.
 - [ ] **1.2 Verwendete Definition sichtbar machen.** Die Zeile „Basis“ nennt die verwendete Kennzahl mit Filter. Ist eine Frage mehrdeutig und gibt es keine bestätigte Kennzahl, fragt DataChat nach oder nennt die Annahme in der ersten Zeile.
 - [ ] **1.3 Belegprüfung erweitern.** Auch Anzahlen und Zahlen ohne Einheit prüfen. Bis zu zwei Nachrechnungsrunden. Prüfen, ob die Antwort mit einer verzerrten Zahl beginnt, obwohl ein Prüfhinweis vorliegt (im ersten Lauf bei beiden Modellen: −17,4 % statt des vergleichbaren Zeitraums).
 - [ ] **1.4 Annahmen in der Frage prüfen.** Behauptet die Frage etwas, das die Daten widerlegen, sagt die erste Zeile das.
@@ -62,16 +62,25 @@ Der häufigste Fehler in der Praxis ist ausführbares SQL mit der falschen Defin
 Benchmarks zu Analyse-Agenten (InsightBench, DA-Code, Data Interpreter, DABstep) zeigen übereinstimmend: Offene Fragen gelingen besser, wenn erst ein Plan mit Hypothesen entsteht und die Teilergebnisse gegengeprüft werden. Im DABstep-Paper ([arXiv:2506.23719](https://arxiv.org/abs/2506.23719)) schafft das beste Modell ohne solche Steuerung 14,55 % der schweren Aufgaben.
 
 - [ ] **2.1 Analyseplan bei offenen Fragen.** Erst Hypothesen und Prüfpunkte (Treiber, Segmente, Zeitraum, Gegenbeispiele, Datenwidersprüche), im UI sichtbar, dann abarbeiten, dann verdichten. Im Modus „Gründlich“ mehr als 8 Schritte erlauben. Fertig, wenn die Rasterbewertung aus 0.4 steigt.
-- [ ] **2.2 Statistik aus SQL-Aggregaten.** Welch-Test, Varianzanalyse und Anteilsvergleiche lassen sich aus Anzahl, Mittelwert und Varianz je Gruppe rechnen. Damit gibt es keine Grenze bei 50.000 Zeilen mehr. Der Rangtest braucht Einzelwerte und bleibt auf eine Stichprobe beschränkt, das wird in der Antwort gekennzeichnet.
+- [x] **2.2 Statistik ohne Grenze bei 50.000 Zeilen.** Umgesetzt mit kleinerem Eingriff als geplant: Über 50.000 Zeilen rechnet `compare_groups` auf einer geschichteten Zufallsstichprobe (gleich viele Zeilen je Gruppe, in DuckDB gezogen) und schreibt das in die Hinweise der Antwort ([agent.py](backend/services/agent.py), `_compare_code`). Die Tests selbst bleiben die geprüften aus [stat_tools.py](backend/services/stat_tools.py). Nachteil: Die Durchschnitte im Ergebnis stammen dann ebenfalls aus der Stichprobe.
 - [ ] **2.3 Gedächtnis je Datenquelle.** Beim Anheften werden Frage, SQL und Ergebnis als geprüftes Beispiel gespeichert. Ähnliche spätere Fragen bekommen diese Beispiele mit. Kennzahlen, Formatentscheidungen und Beispiele hängen an der Datenquelle, nicht an der Sitzung.
-- [ ] **2.4 Wiederkehrende Fehler in Prüfregeln überführen.** Jeder Fehlschlag im Prüfsatz wird zuerst daraufhin geprüft, ob er sich als Regel in [sql_hints.py](backend/services/sql_hints.py) fassen lässt, bevor der Prompt wächst.
+- [x] **2.4 Wiederkehrende Fehler in Prüfregeln überführen.** Jeder Fehlschlag im Prüfsatz wird zuerst daraufhin geprüft, ob er sich als Regel in [sql_hints.py](backend/services/sql_hints.py) fassen lässt, bevor der Prompt wächst. Erste Runde am 17.12.2026: Der Jahresvergleich mit unvollständigem letztem Jahr ist eine neue Regel in sql_hints (`_incomplete_year`). Drei Fehler entstanden bei der Deutung und gingen deshalb in den Prompt: keine Ersatzbeträge für Größen, die die Daten nicht erfassen (die alte Regel „gib nicht auf, ordne über Kategorien zu“ hatte die Schätzung bei W13 selbst verlangt), unterstellte Entwicklungen zuerst auf Ebene der Frage prüfen, bei Auffälligkeiten jedes Merkmal prüfen. Ergebnis: 27 statt 45 Fehlschläge von 576 Einzelantworten. Gilt als Daueraufgabe für jeden neuen Fehlschlag.
 
 ## Phase 3: Große Datenmengen
 
-Erst messen, dann umbauen. Wie groß der Engpass beim Profiling ist, ist noch nicht gemessen.
+Erst messen, dann umbauen. Gemessen am 17.12.2026 mit einer deutschen CSV (Datum, Euro-Beträge mit Komma, Mengen), Import und Profiling zusammen:
 
-- [ ] **3.1 Messung mit großen Dateien.** Synthetische CSV- und Parquet-Dateien mit 1, 5 und 20 Mio. Zeilen. Gemessen werden Zeit und Speicher für Import, Profiling und drei typische Fragen. Ergebnis als Tabelle hier eintragen.
-- [ ] **3.2 Große Dateien direkt in DuckDB laden.** CSV und Parquet über DuckDB streamen und die deutsche Zahlen- und Datumserkennung auf einer Stichprobe festlegen. Der bisherige pandas-Weg bleibt für kleine und unsaubere Dateien.
+| Zeilen | Datei | vorher (pandas) | nachher (DuckDB) | Spitzenspeicher nachher | Abfrage |
+|---|---|---|---|---|---|
+| 100.000 | 3 MB | 4,2 s | unverändert (unter 20 MB bleibt der pandas-Weg) | 197 MB | 0,10 s |
+| 1 Mio. | 31 MB | 43,9 s | 2,3 s | 372 MB | 0,11 s |
+| 5 Mio. | 154 MB | 229,5 s | 5,4 s | 1,2 GB | 0,12 s |
+| 20 Mio. | 617 MB | nicht gemessen | 16,6 s | 3,9 GB | 0,18 s |
+
+99 % der Zeit lag in der Bereinigung mit pandas, das Profiling selbst brauchte 0,5 s. Eine vektorisierte pandas-Fassung brachte nichts (43,9 s statt 42,9 s) und wurde verworfen. Die 20 Mio. Zeilen liegen über der Upload-Grenze von 100 MB und gehen nur mit `MAX_UPLOAD_MB` höher.
+
+- [x] **3.1 Messung mit großen Dateien.** Siehe Tabelle. Parquet wurde schon vorher direkt von DuckDB gelesen und nicht gesondert gemessen.
+- [x] **3.2 Große Dateien direkt in DuckDB laden.** CSV-Dateien ab 20 MB (`LARGE_CSV_MB`) liest DuckDB als Text ein, die Regeln für Platzhalter, Summenzeilen, deutsche Zahlen, Prozent, Währung und feste Datumsformate laufen als SQL über ganze Spalten ([ingest.py](backend/services/ingest.py), `_ingest_large_csv`). Fehlerhafte Zeilen, Dollar- und Pfundbeträge und Datumsangaben ohne festes Format gehen weiter über pandas. Ein Test vergleicht beide Wege an kniffligen Dateien, und die ganze Testsuite besteht auch, wenn jede CSV-Datei den DuckDB-Weg nimmt.
 - [ ] **3.3 Profiling für große Tabellen.** Ab einer Schwelle mit Stichproben und geschätzten Werteanzahlen arbeiten und das im Profil kennzeichnen.
 - [ ] **3.4 Datenbanken live anbinden.** Postgres und MySQL schreibgeschützt anbinden, ohne Kopie, mit Zeitlimit und Zeilengrenze je Abfrage. Snapshot bleibt als Option. Danach die Grenzen von 500.000 Zeilen und 30 Tabellen aufheben.
 - [ ] **3.5 Tabellenauswahl bei vielen Tabellen.** Ab etwa 30 Tabellen bekommt das Modell nicht mehr das ganze Schema. Es bekommt die zur Frage passenden Tabellen samt Beziehungen. Gemessen mit dem Datensatz aus 0.3.
@@ -104,6 +113,16 @@ Phase 1 kommt vor der Skalierung, weil eine falsche Definition auch bei 100 Zeil
 |---|---|---|---|---|---|
 | 17.12.2026 | Prüfsatz 51 Fälle (0.1) | DeepSeek V4.1 Flash | 49/51 | 0,12 $ | Fehler: verzerrter Jahresvergleich in Zeile 1, Schätzung bei fehlenden Einkaufsdaten |
 | 17.12.2026 | Prüfsatz 51 Fälle (0.1) | Claude Haiku 5.5 | 50/51 | 0,09 $ | Fehler: verzerrter Jahresvergleich in Zeile 1 |
+| 17.12.2026 | 64 Fälle, je dreimal (0.3, 0.5) | DeepSeek V4.1 Flash | 59/64 (186/192 Einzelläufe) | 0,53 $ | Fehler: W13 Schätzung bei fehlenden Einkaufsdaten (2x), W08 Zeile 1, A11, W12, W14 je 1x. Haiku und Vergleichsgruppe abgebrochen (HTTP 402, Guthaben) |
+| 17.12.2026 | Probe neuer Modelle, 10 schwere Fälle | 6 Modelle | GPT-6 Luna Pro 10/10, DeepSeek alt 9/10, Qwen 4 9/10, DeepSeek 1214 8/10, Mistral 5 Flash 8/10, GLM 5.3 free 0/10 | 0,20 $ | GLM free: jede Anfrage am Anfragelimit gescheitert |
+| 17.12.2026 | Vergleich mit allgemeinem Agent (0.2), 64 Fälle je dreimal | GPT-6 Luna Pro | 57/64 (178/192), Agent 53/64 (166/192) | 0,39 $ / 0,20 $ | |
+| 17.12.2026 | dito | DeepSeek V4.1 Flash 1214 | 55/64 (176/192), Agent 57/64 (178/192) | 0,37 $ / 0,12 $ | |
+| 17.12.2026 | dito | Qwen 4 35B A3B | 54/64 (177/192), Agent 53/64 (171/192) | 0,21 $ / 0,08 $ | DataChat schlechter bei W13 (Schätzung), A11 (falsche Annahme), W12; besser bei A01, W10, W11, W15, A06 |
+| 17.12.2026 | Bewertung: Enthaltung „lässt sich … nicht“ erkannt, alter Lauf neu bewertet | 3 Modelle | DataChat 531/576, Agent 515/576 Einzelantworten | 0 $ | vorher fälschlich durchgefallen: F24, W14 |
+| 17.12.2026 | Regeln aus 2.4 | GPT-6 Luna Pro | 58/64 (182/192) | 0,37 $ | |
+| 17.12.2026 | dito | DeepSeek V4.1 Flash 1214 | 61/64 (188/192) | 0,35 $ | |
+| 17.12.2026 | dito | Qwen 4 35B A3B | 52/64 (179/192) | 0,22 $ | Zusammen 549/576. Besser: W08 7→1, W13 6→2, W12 5→2, W17 6→3 Fehlschläge. Schlechter: W24 0→2 (Qwen-Aussetzer), A11 bleibt 5 von 9 (Quote über andere Monate als die Referenz) |
+| 17.12.2026 | Regelwerk-Fälle W29–W33 (Prüfung für 1.1), je dreimal | 3 Modelle | DataChat 41/45, Agent 43/45 Einzelantworten | 0,15 $ | Freitext-Regeln reichen; Fehler v. a. Qwen und W31 (aktive Kunden) |
 
 ## Quellen
 

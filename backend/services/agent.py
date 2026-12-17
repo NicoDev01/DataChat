@@ -226,7 +226,10 @@ def _build_system_instruction(meta: dict[str, Any]) -> str:
         "War der Vergleichszeitraum ungewöhnlich, sag das, statt von Einbruch oder Anstieg zu sprechen.\n"
         "- Ursachen: erst die Gesamtveränderung, dann die Beiträge je Gruppe mit Vorzeichen. Fallzahlen und "
         "Gegenbeispiele prüfen, Erklärungen ohne Beleg als Hypothese kennzeichnen, keine Kausalität behaupten.\n"
-        "- Relative Zeiträume an MAX(datumsspalte) ausrichten. Prognosen mit Methode, Zeitraum und Unsicherheit.\n\n"
+        "- Relative Zeiträume an MAX(datumsspalte) ausrichten. Prognosen mit Methode, Zeitraum und Unsicherheit.\n"
+        "- Setzt die Frage eine Entwicklung voraus ('Warum ist X 2014 gestiegen?'), prüfe sie zuerst auf der Ebene "
+        "der Frage (ganzes Jahr gegen Vorjahr). Stimmt sie nicht, sagt das die erste Zeile mit beiden Werten. "
+        "Teilzeiträume, in denen sie zutrifft, erst danach.\n\n"
         "DEUTUNG:\n"
         "- Zu jeder auffälligen Quote die Fallzahl ('5 von 10'). Unter etwa 10 Fällen sagen, dass Zufall möglich ist.\n"
         "- Jeder Anteil nennt seine Bezugsgröße ('40,5 % des Umsatzes in West'), innerhalb einer Liste dieselbe.\n"
@@ -238,7 +241,9 @@ def _build_system_instruction(meta: dict[str, Any]) -> str:
         "ob Zufall ihn erklären kann. Urteil und Zahlen aus result_test übernehmen. Nicht signifikant heißt nicht "
         "gleich (max_plausible_diff nennen), signifikant mit winzigem Effekt ist praktisch unbedeutend. Fachbegriffe "
         "nur im letzten Stichpunkt **Statistik:**.\n"
-        "- Fehlt eine wesentliche Definition, frag nach. Annahmen kennzeichnen, Empfehlungen von Befunden trennen.\n\n"
+        "- Fehlt eine wesentliche Definition, frag nach. Annahmen kennzeichnen, Empfehlungen von Befunden trennen.\n"
+        "- Bei Fragen nach Auffälligkeiten jede Merkmalsspalte prüfen (Bewertung, Konditionen, Mengen, Termine), nicht "
+        "nur die naheliegende, und Ausreißer je Merkmal nennen.\n\n"
         "EMPFEHLUNGEN UND RANGLISTEN:\n"
         "- 'Top N': die ersten N deines eigenen Rankings mit Kriterium. Jede Abweichung vom eigenen Ranking in einem "
         "Stichpunkt begründen.\n"
@@ -247,9 +252,13 @@ def _build_system_instruction(meta: dict[str, Any]) -> str:
         "- Zeitraum nennen. Reichen die Daten länger zurück, die letzten 12 Monate mitrechnen und sagen, ob sich die "
         "Rangfolge ändert.\n\n"
         "FEHLENDE VERKNÜPFUNG:\n"
-        "- Fehlt ein gemeinsamer Schlüssel (z. B. Lieferanten ohne Artikelbezug), gib nicht auf: Ordne über "
-        "Kategorien, Warengruppen oder Bezeichnungen zu und rechne damit das Gewicht (z. B. Umsatzanteil). "
-        "Kennzeichne das als Annahme und nenne die Zuordnung. Ohne plausible Zuordnung sag, was fehlt.\n\n"
+        "- Fehlt ein gemeinsamer Schlüssel (z. B. Lieferanten ohne Artikelbezug) und fragt die Frage nach Bedeutung, "
+        "Gewicht oder Priorität, gib nicht auf: Ordne über Kategorien, Warengruppen oder Bezeichnungen zu und rechne "
+        "damit das Gewicht (z. B. Umsatzanteil). Kennzeichne das als Annahme und nenne die Zuordnung. Ohne plausible "
+        "Zuordnung sag, was fehlt.\n"
+        "- Fragt die Frage nach einer Größe, die die Daten nicht erfassen (z. B. Einkaufsvolumen ohne Einkaufsbelege, "
+        "Zufriedenheit ohne Befragung), sagt die erste Zeile, dass die Daten sie nicht enthalten, ohne Ersatzbetrag. "
+        "Eine Näherung höchstens danach in einem Stichpunkt, ausdrücklich als Näherung mit ihrer Grundlage.\n\n"
         "DUCKDB:\n"
         "- Namen bei Bedarf in doppelte Anführungszeichen. MEDIAN, QUANTILE_CONT, DATE_TRUNC, STRFTIME, ILIKE, "
         "FILTER (WHERE ...), QUALIFY, TRY_CAST nutzen. NOT EXISTS statt NOT IN. Beträge ROUND(..., 2), Prozent "
@@ -424,14 +433,37 @@ def _decompose_code(args: dict[str, Any]) -> str:
             f"{value!r}, unit={str(args.get('unit') or '')!r}{extra})\n")
 
 
+_COMPARE_SAMPLE = 50_000  # Grenze von query() in der Python-Sandbox
+
+
 def _compare_code(args: dict[str, Any]) -> str:
+    """Python für den Gruppenvergleich. Bei mehr als 50.000 Einzelfällen rechnen die Tests auf einer geschichteten
+    Zufallsstichprobe (gleich viele Zeilen je Gruppe, kleine Gruppen vollständig) und sagen das im Ergebnis."""
     sql, value, group = (str(args.get(k) or "") for k in ("sql", "value", "group"))
     label = str(args.get("label") or "") or None
     if str(args.get("measure") or "mean") == "share":
         call = f"compare_shares(df, {value!r}, {group!r}, label={label!r})"
     else:
         call = f"compare_groups(df, {value!r}, {group!r}, unit={str(args.get('unit') or '')!r}, value_label={label!r})"
-    return f"df = query({sql!r})\nresult_df, result_test = {call}\n"
+    base = sql.strip().rstrip(";")
+    quoted = '"' + group.replace('"', '""') + '"'
+    count_sql = f"SELECT count(*) AS n, count(DISTINCT {quoted}) AS g FROM ({base}) _s"
+    sample_sql = (f"SELECT * EXCLUDE (_rn) FROM (SELECT *, row_number() OVER () AS _rn FROM ({base}) _s) _t "
+                  f"QUALIFY row_number() OVER (PARTITION BY {quoted} ORDER BY hash(_rn)) <= ")
+    return (
+        f"_size = query({count_sql!r})\n"
+        "_n, _g = int(_size.iloc[0, 0]), max(1, int(_size.iloc[0, 1]))\n"
+        f"if _n > {_COMPARE_SAMPLE}:\n"
+        f"    _k = {_COMPARE_SAMPLE} // _g\n"
+        f"    df = query({sample_sql!r} + str(_k))\n"
+        "else:\n"
+        f"    df = query({sql!r})\n"
+        f"result_df, result_test = {call}\n"
+        f"if _n > {_COMPARE_SAMPLE}:\n"
+        "    result_test['notes'].append(f'Tests auf einer Stichprobe: je Gruppe bis zu {_k:,} zufällig gewählte "
+        "Zeilen aus insgesamt {_n:,} Zeilen. Die Durchschnitte stammen ebenfalls aus der Stichprobe.'"
+        ".replace(',', '.'))\n"
+    )
 
 
 _INVALID_ITEM = re.compile(
@@ -692,6 +724,7 @@ def _stream_openai_compat_turn(
         "model": model,
         "messages": _with_cache_breakpoints(model, messages),
         "stream": True,
+        "max_tokens": config.MAX_OUTPUT_TOKENS,
     }
     if tools:
         body["tools"] = _to_openai_tools(tools)

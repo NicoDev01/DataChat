@@ -85,25 +85,30 @@ flowchart TD
 
 ## Qualität messen
 
-Neben 130 automatisierten Tests gibt es einen Prüfsatz mit bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er enthält 51 Fragen zu drei Datensätzen: kleinen synthetischen Filialdaten im Code, einer Firmendatenbank (WeserTech) und einem AdventureWorks-Export. Die richtigen Werte rechnet er per eigener SQL-Abfrage aus. Dann stellt er die Fragen an ein oder mehrere Modelle und prüft die Antworttexte.
+Neben den automatisierten Tests gibt es einen Prüfsatz mit bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er enthält 64 Fragen zu drei Datensätzen: kleinen synthetischen Filialdaten im Code, einer Firmendatenbank (WeserTech) und einem AdventureWorks-Export. Die richtigen Werte rechnet er per eigener SQL-Abfrage aus. Dann stellt er die Fragen an ein oder mehrere Modelle und prüft die Antworttexte.
 
-Die Fragen decken Summen, Filter, Quoten, JOINs, Lagemaße, Zeiträume, Ranglisten, Statistik, Datenqualität, mehrdeutige und unbeantwortbare Fragen ab. Ein Teil der Prüfungen sind Fallen: Die Antwort fällt durch, wenn sie eine durch einen JOIN vervielfachte Summe oder einen ungewichteten Durchschnitt von Einzelquoten als Ergebnis nennt, einen Betrag erfindet, obwohl die Daten fehlen, oder einen Jahresvergleich mit unvollständigem letztem Monat ohne Einschränkung an den Anfang stellt.
+Die Fragen decken Summen, Filter, Quoten, JOINs, Lagemaße, Zeiträume, Ranglisten, Statistik, Datenqualität, Fachregeln, Folgefragen, falsche Annahmen, mehrdeutige und unbeantwortbare Fragen ab. Ein Teil der Prüfungen sind Fallen: Die Antwort fällt durch, wenn sie eine durch einen JOIN vervielfachte Summe oder einen ungewichteten Durchschnitt von Einzelquoten als Ergebnis nennt, einen Betrag erfindet, obwohl die Daten fehlen, oder einen Jahresvergleich mit unvollständigem letztem Monat ohne Einschränkung an den Anfang stellt.
 
-Lauf vom 17. Dezember 2026 im Modus „Schnell“ über OpenRouter:
+Mit `--baseline` beantwortet zusätzlich ein allgemeiner Agent dieselben Fragen ([backend/eval_baseline.py](backend/eval_baseline.py)): gleiches Modell, nur ein SQL-Werkzeug, Schema mit Zeilenzahlen, allgemeiner Prompt mit denselben Fachregeln. So lässt sich messen, was DataChat gegenüber einem Modell mit Datenbankzugriff bringt.
 
-| Modell | Fälle bestanden | Prüfungen bestanden | Kosten für 51 Fragen | Ø Sekunden je Frage |
-|---|---|---|---|---|
-| DeepSeek V4.1 Flash | 49 von 51 | 76 von 78 | 0,12 $ | 19 |
-| Claude Haiku 5.5 | 50 von 51 | 77 von 78 | 0,09 $ | 11 |
+Läufe vom 17. Dezember 2026 im Modus „Schnell“ über OpenRouter, jede Frage dreimal gestellt. Ein Fall zählt nur als bestanden, wenn alle drei Antworten bestehen. DataChat mit den Regeln aus Roadmap-Punkt 2.4, der allgemeine Agent unverändert:
 
-Beide Modelle stellen bei „Wie hat sich unser Geschäft 2026 gegenüber 2025 entwickelt?“ den Rückgang von 17,4 % an den Anfang. Erst weiter unten steht der vergleichbare Rückgang von Januar bis November (6,2 %). DeepSeek nennt bei der unbeantwortbaren Frage nach dem Einkauf bei Siemens in der ersten Zeile eine Schätzung, die auf Verkaufsumsätzen beruht.
+| Modell | DataChat: Fälle | Allgemeiner Agent: Fälle | DataChat: Einzelantworten | Allgemeiner Agent: Einzelantworten | Kosten DataChat / Agent |
+|---|---|---|---|---|---|
+| GPT-6 Luna Pro | 58 von 64 | 53 von 64 | 182 von 192 | 166 von 192 | 0,37 $ / 0,20 $ |
+| DeepSeek V4.1 Flash 1214 | 61 von 64 | 57 von 64 | 188 von 192 | 178 von 192 | 0,35 $ / 0,12 $ |
+| Qwen 4 35B A3B | 52 von 64 | 53 von 64 | 179 von 192 | 171 von 192 | 0,22 $ / 0,08 $ |
+
+Über alle drei Modelle besteht DataChat 549 von 576 Einzelantworten (95 %), der allgemeine Agent 515 (89 %). DataChat kostet dafür etwa das 2,5-Fache und braucht etwa doppelt so lange. Deutlich besser ist DataChat bei Datenqualität (abgeschnittener Export, Widerspruch zwischen Profil- und Auftragsumsatz), beim Jahresvergleich mit unvollständigem Dezember, beim Signifikanztest und bei mehrdeutigen Fragen. Schwächer bleibt es bei der Frage mit falscher Annahme zur Rückweisungsquote 2014: Es widerspricht inzwischen meist richtig, rechnet die Quote aber über andere Monate als die Referenz.
+
+Vor den Regeln aus 2.4 lag DataChat bei 531 von 576 (92 %). Die Regeln sind an Fehlern dieses Prüfsatzes entstanden. Ein Teil des Gewinns kann deshalb auf genau diese Fragen zugeschnitten sein; belastbar wird der Vorsprung erst mit neuen Fällen, die beim Schreiben der Regeln nicht bekannt waren.
 
 ```powershell
 cd backend
 # Soll-Werte und Fallen gegen die Daten prüfen, ohne Modellaufruf
 ../.venv/Scripts/python.exe eval_real.py --offline --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
-# Fragen an zwei Modelle stellen (kostet Geld)
-../.venv/Scripts/python.exe eval_real.py --models deepseek/deepseek-v4.1-flash,anthropic/claude-haiku-5.5 --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
+# Fragen an zwei Modelle und den allgemeinen Agenten stellen, je dreimal (kostet Geld)
+../.venv/Scripts/python.exe eval_real.py --models openai/gpt-6-luna-pro,qwen/qwen4-35b-a3b --baseline --repeat 3 --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
 # gespeicherte Antworten nach einer Änderung der Prüfungen neu bewerten, ohne Modellaufruf
 ../.venv/Scripts/python.exe eval_real.py --rescore eval_ergebnis.jsonl --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
 ```

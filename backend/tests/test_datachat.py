@@ -1949,3 +1949,86 @@ def test_amounts_from_data_quality_notes_in_the_prompt_count_as_evidence():
     note = next(i["message"] for i in meta["data_health"]["issues"] if i.get("category") == "revenue_mismatch")
     amount = re.search(r"beträgt ([\d.]+ €)", note).group(1)
     assert insights.unsupported(f"Die Aufträge 2025 ergeben {amount}.", agent._prompt_evidence(meta)) == []
+
+
+def test_compare_groups_tool_handles_more_than_50000_rows():
+    """Der Gruppenvergleich darf bei großen Tabellen nicht an der Python-Grenze von 50.000 Zeilen scheitern."""
+    from services.agent import _compare_code
+    from services.python_sandbox import execute_safe_python
+    rows = "\n".join(f"{'Nord' if i % 3 else 'Sued'};{10 + (i % 7) + (2 if i % 3 == 0 else 0)}" for i in range(60_000))
+    meta = create_session_from_files([("gross.csv", ("region;wert\n" + rows).encode())])
+    code = _compare_code({"sql": "SELECT region, wert FROM gross", "value": "wert", "group": "region", "measure": "mean"})
+    res = execute_safe_python(meta["session_id"], code)
+    assert res.error is None, res.error
+    assert res.stat_test["verdict"] == "yes"
+    assert any("Stichprobe" in n and "60.000" in n for n in res.stat_test["notes"])
+
+
+def test_openai_request_limits_output_tokens(monkeypatch):
+    """Ohne max_tokens reserviert OpenRouter die volle Ausgabelänge des Modells und lehnt bei wenig Guthaben ab."""
+    from services import agent
+    import httpx
+    bodies = []
+    sse = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, content=sse.encode())
+    client = httpx.Client
+    monkeypatch.setattr(agent.httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    list(agent._stream_openai_compat_turn(base_url="https://x.test/v1", api_key="k", model="m",
+                                          messages=[{"role": "user", "content": "hi"}], tools=[]))
+    assert bodies[0]["max_tokens"] == config.MAX_OUTPUT_TOKENS
+
+
+_LARGE_CSV_CASES = [
+    "kunde;plz;umsatz;anteil;rabatt_quote;datum;zeit;leer;menge;mix;preis\n"
+    "A;01234;1.234,56 €;11%;0,25;31.12.2025;2025-12-31 10:00:00;;5;10 CHF;15 CHF\n"
+    "B;20095;k.A.;20%;0,5;01.01.2026;2026-01-01 08:30:00;;7;20 EUR;17 CHF\n"
+    "Gesamt;;1.234,56 €;;;;;;12;;\n"
+    "C;28195;99,10 €;5%;0;15.02.2026;2026-02-15 12:00:00;;;30 EUR;19 CHF\n",
+    "artikel,stück,preis,code\nx,1.234,\"1,234.50\",007\ny,2.000,99.00,008\nz,3.500,\"12,000.00\",009\n",
+    "monat;umsatz_eur;notiz;anzahl\n2025-01;1200;-;3\n2025-02;;n/a;4\n2025-03;1000,5;ok;\n;;;\n2025-04;7,25;x;99999999999999999999\n",
+    "betrag;bestelldatum\n10 USD;1/2/2024\n20 USD;3/4/2024\n",  # Dollar und freie Datumsangaben: pandas-Weg
+]
+
+
+@pytest.mark.parametrize("text", _LARGE_CSV_CASES)
+def test_large_csv_path_matches_pandas_path(text, monkeypatch):
+    """Der DuckDB-Weg für große CSV-Dateien muss dieselben Tabellen, Typen und Prüfhinweise liefern."""
+    from services import ingest
+    from services.storage import open_readonly
+    results, native = [], []
+    real = ingest._ingest_large_csv
+    monkeypatch.setattr(ingest, "_ingest_large_csv", lambda *a: native.append(real(*a)) or native[-1])
+    for limit in (10**12, 0):  # erst pandas-Weg, dann DuckDB-Weg
+        monkeypatch.setattr(ingest, "_LARGE_CSV_BYTES", limit)
+        meta = create_session_from_files([("daten.csv", text.encode())])
+        with open_readonly(meta["session_id"]) as conn:
+            desc = conn.execute('DESCRIBE "daten"').fetchall()
+            rows = conn.execute('SELECT * FROM "daten"').fetchall()
+        checks = sorted(json.dumps(c, sort_keys=True, ensure_ascii=False) for c in meta.get("format_checks", []))
+        results.append(([(d[0], d[1]) for d in desc], rows, checks))
+    assert results[1] == results[0]
+    assert bool(native[0]) is ("USD" not in text)  # der DuckDB-Weg wurde wirklich genommen
+
+
+def test_sql_hint_warns_when_year_comparison_includes_incomplete_last_year():
+    """Jahresvergleich über eine Monatstabelle (Monatserster), deren Daten laut Auftragstabelle mitten im Dezember enden."""
+    from services.sql_hints import query_hints
+    months = "monat;umsatz_eur\n" + "".join(f"{y}-{m:02d}-01;100\n" for y in (2025, 2026) for m in range(1, 13))
+    # Lieferdaten reichen ins Folgejahr und dürfen das Datenende nicht verschieben
+    orders = "auftrag;datum;lieferdatum;betrag_eur\n1;2025-01-05;2025-01-20;10\n2;2026-12-03;2027-02-04;20\n"
+    meta = create_session_from_files([("monate.csv", months.encode()), ("auftraege.csv", orders.encode())])
+    sid = meta["session_id"]
+    year = query_hints(sid, meta, "SELECT STRFTIME(monat, '%Y') AS jahr, SUM(umsatz_eur) AS u FROM monate GROUP BY 1",
+                       ["jahr", "u"], [["2025", 1200], ["2026", 1200]])
+    assert any("2026" in h and "2026-12-03" in h and "Januar bis November" in h for h in year)
+    assert not any("2027" in h for h in year)
+    filtered = ("SELECT SUM(umsatz_eur) FILTER (WHERE STRFTIME(monat, '%Y') = '2025') AS u25, "
+                "SUM(umsatz_eur) FILTER (WHERE STRFTIME(monat, '%Y') = '2026') AS u26 FROM monate")
+    assert any("2026-12-03" in h for h in query_hints(sid, meta, filtered, ["u25", "u26"], [[1200, 1200]]))
+    full = "auftrag;datum;betrag_eur\n1;2025-01-05;10\n2;2026-12-30;20\n"
+    meta2 = create_session_from_files([("monate.csv", months.encode()), ("auftraege.csv", full.encode())])
+    assert query_hints(meta2["session_id"], meta2, "SELECT YEAR(monat) AS jahr, SUM(umsatz_eur) AS u FROM monate GROUP BY 1",
+                       ["jahr", "u"], [[2025, 1200], [2026, 1200]]) == []
