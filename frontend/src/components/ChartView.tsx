@@ -658,13 +658,15 @@ function InteractiveChart({ chart, title, compact, bare, height }: Props) {
     // 4. CARTESIAN (Bar, Horizontal Bar, Stacked Bar, Histogram, Line, Area, Combo Dual-Axis)
     const xCategories = chart.data.map((d) => String(d[chart.x_key] ?? ""));
     const showZoom = !compact && !bare && xCategories.length > (isHorizontalBar ? 12 : 20);
-    const isCombo = activeType === "combo" && secondaryKey !== null;
+    // Reihen mit anderer Einheit (Anzahl neben €) bekommen in jeder Ansicht eine eigene Achse, sonst liegt die
+    // kleinere Reihe als flache Linie bei null.
+    const isCombo = secondaryKey !== null && !isHorizontalBar && ["combo", "line", "area", "bar"].includes(activeType);
     const isHistogram = activeType === "histogram";
 
     const series = yKeys.map((key, idx) => {
       const isSecondary = isCombo && key === secondaryKey;
-      const isLine = activeType === "line" || activeType === "area" || isSecondary;
-      const isArea = activeType === "area";
+      const isLine = activeType === "line" || activeType === "area" || (activeType === "combo" && isSecondary);
+      const isArea = activeType === "area" && !isSecondary;
       const isStacked = activeType === "stacked_bar";
       const isForecast = key.toLowerCase().includes("progn");
       const seriesColor = isSecondary || isForecast ? palette[3] : palette[idx % palette.length];
