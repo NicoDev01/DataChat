@@ -85,15 +85,27 @@ flowchart TD
 
 ## Qualität messen
 
-Neben 120 automatisierten Tests gibt es einen Prüfsatz mit echten Firmendaten und bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er rechnet die richtigen Werte per SQL selbst aus, stellt die Fragen an das eingestellte Modell und prüft die Antworttexte. Geprüft wird zum Beispiel, ob die Antwort einen Widerspruch zwischen Jahresumsatz und Auftragssumme nennt, einen unvollständigen letzten Monat erkennt oder einen an der Excel-Grenze abgeschnittenen Export bemerkt.
+Neben 130 automatisierten Tests gibt es einen Prüfsatz mit bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er enthält 51 Fragen zu drei Datensätzen: kleinen synthetischen Filialdaten im Code, einer Firmendatenbank (WeserTech) und einem AdventureWorks-Export. Die richtigen Werte rechnet er per eigener SQL-Abfrage aus. Dann stellt er die Fragen an ein oder mehrere Modelle und prüft die Antworttexte.
 
-| Modell (Modus „Schnell“) | Prüfungen bestanden | Kosten pro Lauf | Modellanfragen |
-|---|---|---|---|
-| DeepSeek V4.1 Flash über OpenRouter | 12 von 13 | 0,035 $ | 26 für 6 Fragen |
+Die Fragen decken Summen, Filter, Quoten, JOINs, Lagemaße, Zeiträume, Ranglisten, Statistik, Datenqualität, mehrdeutige und unbeantwortbare Fragen ab. Ein Teil der Prüfungen sind Fallen: Die Antwort fällt durch, wenn sie eine durch einen JOIN vervielfachte Summe oder einen ungewichteten Durchschnitt von Einzelquoten als Ergebnis nennt, einen Betrag erfindet, obwohl die Daten fehlen, oder einen Jahresvergleich mit unvollständigem letztem Monat ohne Einschränkung an den Anfang stellt.
+
+Lauf vom 17. Dezember 2026 im Modus „Schnell“ über OpenRouter:
+
+| Modell | Fälle bestanden | Prüfungen bestanden | Kosten für 51 Fragen | Ø Sekunden je Frage |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash | 49 von 51 | 76 von 78 | 0,12 $ | 19 |
+| Claude Haiku 5.5 | 50 von 51 | 77 von 78 | 0,09 $ | 11 |
+
+Beide Modelle stellen bei „Wie hat sich unser Geschäft 2026 gegenüber 2025 entwickelt?“ den Rückgang von 17,4 % an den Anfang. Erst weiter unten steht der vergleichbare Rückgang von Januar bis November (6,2 %). DeepSeek nennt bei der unbeantwortbaren Frage nach dem Einkauf bei Siemens in der ersten Zeile eine Schätzung, die auf Verkaufsumsätzen beruht.
 
 ```powershell
 cd backend
-../.venv/Scripts/python.exe eval_real.py --mode fast --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
+# Soll-Werte und Fallen gegen die Daten prüfen, ohne Modellaufruf
+../.venv/Scripts/python.exe eval_real.py --offline --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
+# Fragen an zwei Modelle stellen (kostet Geld)
+../.venv/Scripts/python.exe eval_real.py --models deepseek/deepseek-v4.1-flash,anthropic/claude-haiku-5.5 --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
+# gespeicherte Antworten nach einer Änderung der Prüfungen neu bewerten, ohne Modellaufruf
+../.venv/Scripts/python.exe eval_real.py --rescore eval_ergebnis.jsonl --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
 ```
 
 ## Schnellstart

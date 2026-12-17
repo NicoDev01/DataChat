@@ -860,14 +860,8 @@ def test_demo_starters_without_provider_and_sse_persistence(monkeypatch):
 
 
 def test_reproducible_business_questions():
-    import evaluate
-    meta = create_session_from_files(evaluate.FILES)
-    assert len(evaluate.CASES) == 25
-    for case in evaluate.CASES:
-        sql = evaluate.reference(case)
-        if sql:
-            res = execute_safe_sql(meta["session_id"], sql)
-            assert res.error is None and res.rows == [[case[2]]], case[0]
+    import eval_real  # Referenzwerte der Fragen prüft tests/test_eval.py
+    meta = create_session_from_files(eval_real.FILIALEN_FILES)
     client = TestClient(main.app)
     path = "/api/sessions/" + meta["session_id"]
     req = dict(table="filialen", group="standort", metric="retouren", denominator="auftraege", method="ratio")
