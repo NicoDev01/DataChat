@@ -1,203 +1,401 @@
 import { useRef, useState } from "react";
+import {
+  AlertCircle,
+  ClipboardPaste,
+  Database,
+  Files,
+  ChartColumnIncreasing,
+  Sheet,
+  FileText,
+  CirclePlay,
+  Globe,
+  Loader2,
+  ChevronDown,
+  Upload,
+} from "lucide-react";
 import { api } from "../api/client";
-import type { UploadResponse } from "../types";
+import type { SessionDetail } from "../types";
 
 interface Props {
-  onUploaded: (result: UploadResponse) => void;
+  onSessionReady: (session: SessionDetail) => void;
+  maxUploadMb?: number;
 }
 
-export function UploadZone({ onUploaded }: Props) {
-  const [loading, setLoading] = useState(false);
+type SourceTab = "files" | "paste" | "url" | "db";
+
+export const ACCEPTED =
+  ".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.ods,.parquet,.json,.jsonl,.ndjson,.xml,.db,.sqlite,.sqlite3,.duckdb,.sql,.zip";
+
+export function UploadZone({ onSessionReady, maxUploadMb = 100 }: Props) {
+  const [tab, setTab] = useState<SourceTab>("files");
+  const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [progress, setProgress] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleFile = async (file: File) => {
-    setLoading(true);
-    setProgress(true);
+  // Paste state
+  const [pasteName, setPasteName] = useState("meine_tabelle");
+  const [pasteText, setPasteText] = useState("");
+
+  // URL state
+  const [urlInput, setUrlInput] = useState("");
+
+  // DB state
+  const [dbType, setDbType] = useState<"postgres" | "mysql" | "sqlite">("postgres");
+  const [dbConn, setDbConn] = useState("");
+  const [dbTables, setDbTables] = useState("");
+
+  const busy = loading !== null;
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    setLoading("upload");
     setError(null);
     try {
-      const result = await api.upload(file);
-      onUploaded(result);
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || "Upload fehlgeschlagen.");
-      setProgress(false);
+      const session = await api.uploadFiles(files);
+      onSessionReady(session);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Upload fehlgeschlagen.");
     } finally {
-      setLoading(false);
+      setLoading(null);
+      if (inputRef.current) inputRef.current.value = "";
     }
   };
 
+  const handlePasteSubmit = async () => {
+    if (!pasteText.trim() || busy) return;
+    setLoading("paste");
+    setError(null);
+    try {
+      const session = await api.importPaste(pasteText, pasteName);
+      onSessionReady(session);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Import fehlgeschlagen.");
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleUrlSubmit = async () => {
+    if (!urlInput.trim() || busy) return;
+    setLoading("url");
+    setError(null);
+    try {
+      const session = await api.importUrl(urlInput.trim());
+      onSessionReady(session);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "URL-Import fehlgeschlagen.");
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleDbSubmit = async () => {
+    if (!dbConn.trim() || busy) return;
+    setLoading("db");
+    setError(null);
+    try {
+      const tables = dbTables
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const session = await api.importDatabase({
+        db_type: dbType,
+        connection_string: dbConn.trim(),
+        tables: tables.length ? tables : undefined,
+      });
+      onSessionReady(session);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Datenbank-Import fehlgeschlagen.");
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const handleDemo = async () => {
+    setLoading("demo");
+    setError(null);
+    try {
+      const session = await api.createDemo();
+      onSessionReady(session);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Demo konnte nicht geladen werden.");
+    } finally {
+      setLoading(null);
+    }
+  };
+
+  const tabs: { id: SourceTab; label: string; Icon: typeof Upload }[] = [
+    { id: "files", label: "Datei", Icon: Upload },
+    { id: "paste", label: "Einfügen", Icon: ClipboardPaste },
+    { id: "url", label: "Link", Icon: Globe },
+    { id: "db", label: "Datenbank", Icon: Database },
+  ];
+
   return (
-    <div style={{ width: "100%", maxWidth: 480 }}>
-      <div
-        onClick={() => !loading && inputRef.current?.click()}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          const f = e.dataTransfer.files[0];
-          if (f) handleFile(f);
-        }}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-        onDragLeave={() => setDragOver(false)}
-        style={{
-          border: `1.5px dashed ${dragOver ? "var(--accent-blue)" : "var(--border-strong)"}`,
-          borderRadius: 20,
-          padding: "44px 40px 40px",
-          textAlign: "center",
-          cursor: loading ? "wait" : "pointer",
-          background: dragOver ? "var(--accent-blue-dim)" : "var(--bg-subtle)",
-          transition: "all 0.2s ease",
-          position: "relative",
-          overflow: "hidden",
-        }}
-        onMouseEnter={e => {
-          if (!loading && !dragOver) {
-            e.currentTarget.style.background = "var(--bg-hover)";
-            e.currentTarget.style.borderColor = "var(--border-strong)";
-          }
-        }}
-        onMouseLeave={e => {
-          if (!dragOver) {
-            e.currentTarget.style.background = loading ? "var(--bg-subtle)" : "var(--bg-subtle)";
-            e.currentTarget.style.borderColor = dragOver ? "var(--accent-blue)" : "var(--border-strong)";
-          }
-        }}
-      >
-        {/* Progress bar */}
-        {progress && (
-          <div style={{
-            position: "absolute",
-            bottom: 0, left: 0, right: 0,
-            height: 2,
-            background: "var(--border)",
-            borderRadius: "0 0 20px 20px",
-            overflow: "hidden",
-          }}>
-            <div style={{
-              height: "100%",
-              background: "var(--accent-blue)",
-              borderRadius: 999,
-              animation: "progress-bar 2s ease-out forwards",
-            }}/>
-          </div>
-        )}
-
-        {loading ? (
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>
-            {/* Spinning ring */}
-            <div style={{
-              width: 40, height: 40,
-              border: "2px solid var(--border)",
-              borderTop: "2px solid var(--accent-blue)",
-              borderRadius: "50%",
-              animation: "spin 0.75s linear infinite",
-            }}/>
-            <div>
-              <p style={{
-                fontFamily: "var(--font-sans)",
-                fontWeight: 500,
-                fontSize: 14,
-                color: "var(--text-primary)",
-                marginBottom: 4,
-              }}>
-                Wird verarbeitet…
-              </p>
-              <p style={{
-                fontSize: 12.5,
-                color: "var(--text-tertiary)",
-                fontFamily: "var(--font-mono)",
-              }}>
-                Tabellen werden erkannt
-              </p>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Upload icon */}
-            <div style={{
-              width: 52, height: 52,
-              margin: "0 auto 20px",
-              background: dragOver ? "rgba(15,122,255,0.10)" : "var(--bg)",
-              border: `1px solid ${dragOver ? "var(--accent-blue-border)" : "var(--border)"}`,
-              borderRadius: 14,
-              display: "flex", alignItems: "center", justifyContent: "center",
-              transition: "all 0.2s",
-              boxShadow: "var(--shadow-sm)",
-            }}>
-              <svg
-                width="22" height="22" viewBox="0 0 24 24" fill="none"
-                stroke={dragOver ? "var(--accent-blue)" : "var(--text-secondary)"}
-                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-                style={{ transition: "stroke 0.2s" }}
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="17 8 12 3 7 8"/>
-                <line x1="12" y1="3" x2="12" y2="15"/>
-              </svg>
-            </div>
-
-            <p style={{
-              fontFamily: "var(--font-sans)",
-              fontWeight: 600,
-              fontSize: 15.5,
-              color: "var(--text-primary)",
-              marginBottom: 6,
-              letterSpacing: "-0.02em",
-            }}>
-              {dragOver ? "Loslassen zum Hochladen" : "Datei ablegen"}
-            </p>
-            <p style={{
-              fontSize: 13.5,
-              color: "var(--text-secondary)",
-              lineHeight: 1.5,
-            }}>
-              oder{" "}
-              <span style={{
-                color: "var(--accent-blue)",
-                fontWeight: 500,
-                textDecoration: "underline",
-                textDecorationColor: "rgba(15,122,255,0.3)",
-                textUnderlineOffset: 3,
-              }}>
-                klicken zum Auswählen
-              </span>
-            </p>
-          </>
-        )}
-
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv,.xlsx,.xls,.db,.sqlite,.sql"
-          style={{ display: "none" }}
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }}
-        />
+    <div className="intro">
+      <div className="intro-text">
+        <h1>Tabellen auswerten <span>ohne Formeln</span></h1>
+        <p>
+          <strong>„Wie hoch war der Umsatz pro Monat?“</strong>
+          Lade deine Tabelle hoch und frag die KI. Sie zeigt dir die Antwort als Diagramm.
+        </p>
+        <button type="button" className="demo-btn" onClick={handleDemo} disabled={busy}>
+          {loading === "demo" ? <Loader2 className="animate-spin" /> : <CirclePlay />}
+          Mit Beispieldaten starten
+        </button>
       </div>
+      <section className="import-card" aria-label="Daten hinzufügen">
+      <div className="source-list">
+        {tabs.map(({ id, label, Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setError(null);
+              }}
+              disabled={busy}
+              aria-pressed={active}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab 1: Multi-File Upload */}
+      {tab === "files" && (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Dateien hochladen"
+          onClick={() => !busy && inputRef.current?.click()}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && !busy) {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            if (!busy && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!busy) setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          className="drop-area"
+          data-drag={dragOver}
+        >
+          {loading === "upload" ? (
+            <div className="flex flex-col items-center gap-3 py-2">
+              <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--accent)" }} />
+              <div>
+                <p className="font-semibold text-sm" style={{ color: "var(--text-primary)" }}>
+                  Dateien werden eingelesen und geprüft…
+                </p>
+                <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+                  Tabellen, Spalten und Zusammenhänge werden automatisch erkannt
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center">
+              <div className="file-stack" aria-hidden="true">
+                <span><FileText /></span><span><ChartColumnIncreasing /></span><span><Sheet /></span>
+              </div>
+              <span className="choose-btn dc-primary-btn">
+                {dragOver ? <Files /> : <Upload />}
+                {dragOver ? "Dateien loslassen" : "Dateien auswählen"}
+              </span>
+              <p className="mt-3 text-[13px] text-[var(--text-secondary)]">oder hierher ziehen</p>
+            </div>
+          )}
+
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            accept={ACCEPTED}
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) handleFiles(e.target.files);
+            }}
+          />
+        </div>
+      )}
+
+      {tab === "files" && (
+        <details className="formats">
+          <summary>Excel, CSV und mehr <ChevronDown size={14} /><span>Bis {maxUploadMb} MB</span></summary>
+          <p>{ACCEPTED.split(",").join(", ")}</p>
+        </details>
+      )}
+
+      {/* Tab 2: Clipboard / Paste */}
+      {tab === "paste" && (
+        <div
+          className="rounded-2xl border p-4 text-left space-y-3"
+          style={{ background: "var(--surface)", borderColor: "var(--border)", boxShadow: "var(--shadow-sm)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Kopierte Zeilen aus Excel, Google Sheets oder CSV einfügen
+            </label>
+            <input
+              type="text"
+              value={pasteName}
+              onChange={(e) => setPasteName(e.target.value)}
+              aria-label="Name der Tabelle" placeholder="Name der Tabelle"
+              className="px-2.5 py-1 rounded-lg border text-xs w-40 outline-none"
+              style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+            />
+          </div>
+          <textarea
+            aria-label="Tabelle einfügen" value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={5}
+            placeholder={"Monat\tUmsatz\tRegion\n2025-01\t12.500 €\tNord\n2025-02\t14.200 €\tSüd"}
+            className="w-full p-3 rounded-xl border font-mono text-xs outline-none resize-y"
+            style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+          />
+          <button
+            type="button"
+            disabled={!pasteText.trim() || busy}
+            onClick={handlePasteSubmit}
+            className="dc-primary-btn w-full py-2.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-45"
+          >
+            {loading === "paste" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Tabelle auswerten
+          </button>
+        </div>
+      )}
+
+      {/* Tab 3: URL / Google Sheets */}
+      {tab === "url" && (
+        <div
+          className="rounded-2xl border p-4 text-left space-y-3"
+          style={{ background: "var(--surface)", borderColor: "var(--border)", boxShadow: "var(--shadow-sm)" }}
+        >
+          <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+            Link zu einer freigegebenen <strong>Google-Tabelle</strong> oder einer öffentlichen Datei
+            (z. B. Excel, CSV, JSON oder XML).
+          </p>
+          <input
+            type="url"
+            aria-label="Dateilink oder Google Sheets" value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleUrlSubmit()}
+            placeholder="https://docs.google.com/spreadsheets/d/... oder Dateilink"
+            className="w-full px-3 py-2.5 rounded-xl border text-xs outline-none"
+            style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+          />
+          <button
+            type="button"
+            disabled={!urlInput.trim() || busy}
+            onClick={handleUrlSubmit}
+            className="dc-primary-btn w-full py-2.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-45"
+          >
+            {loading === "url" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Daten über Link laden
+          </button>
+        </div>
+      )}
+
+      {/* Tab 4: Read-Only Datenbank-Snapshot */}
+      {tab === "db" && (
+        <div
+          className="rounded-2xl border p-4 text-left space-y-3"
+          style={{ background: "var(--surface)", borderColor: "var(--border)", boxShadow: "var(--shadow-sm)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Kopie der Daten laden
+            </span>
+            <div className="inline-flex rounded-lg border p-0.5" style={{ borderColor: "var(--border)", background: "var(--bg-subtle)" }}>
+              {(
+                [
+                  { id: "postgres", label: "PostgreSQL" },
+                  { id: "mysql", label: "MySQL" },
+                  { id: "sqlite", label: "SQLite" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDbType(t.id)}
+                  className="px-2.5 py-0.5 rounded-md text-[11px] font-medium"
+                  style={{
+                    background: dbType === t.id ? "var(--surface)" : "transparent",
+                    color: dbType === t.id ? "var(--text-primary)" : "var(--text-tertiary)",
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <input
+            type={dbType === "sqlite" ? "text" : "password"}
+            aria-label="Datenbankverbindung" value={dbConn}
+            onChange={(e) => setDbConn(e.target.value)}
+            placeholder={
+              dbType === "postgres"
+                ? "postgresql://benutzer:passwort@server:5432/datenbank"
+                : dbType === "mysql"
+                  ? "host=server user=benutzer password=... port=3306 database=shop"
+                  : "Pfad zur lokalen SQLite-Datei (z. B. C:/Daten/shop.sqlite)"
+            }
+            className="w-full px-3 py-2 rounded-xl border font-mono text-xs outline-none"
+            style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+          />
+
+          {dbType !== "sqlite" && <p className="text-xs">Bis zu 500.000 Zeilen pro Tabelle. Ohne Auswahl werden alle Tabellen geladen.</p>}
+          {dbType !== "sqlite" && (
+            <input
+              type="text"
+              aria-label="Tabellennamen" value={dbTables}
+              onChange={(e) => setDbTables(e.target.value)}
+              placeholder="Bis zu 30 Tabellen, mit Komma getrennt"
+              className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
+              style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+            />
+          )}
+
+          <button
+            type="button"
+            disabled={!dbConn.trim() || busy}
+            onClick={handleDbSubmit}
+            className="dc-primary-btn w-full py-2.5 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-45"
+          >
+            {loading === "db" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Verbinden und laden
+          </button>
+        </div>
+      )}
 
       {error && (
         <div
-          className="anim-slide-down"
+          className="mt-3 px-3.5 py-2.5 rounded-xl border text-xs flex items-center gap-2 anim-fade-in text-left"
           style={{
-            marginTop: 12,
-            padding: "10px 14px",
             background: "var(--red-bg)",
-            border: "1px solid rgba(208,58,47,0.18)",
-            borderRadius: 10,
-            fontSize: 13,
+            borderColor: "rgba(220,38,38,0.22)",
             color: "var(--red)",
-            fontFamily: "var(--font-sans)",
-            display: "flex",
-            alignItems: "center",
-            gap: 7,
           }}
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-          {error}
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
       )}
+      </section>
     </div>
   );
 }

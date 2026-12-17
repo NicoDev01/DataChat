@@ -1,51 +1,52 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Brain, Send, Square, Terminal, Zap } from "lucide-react";
 
 interface Props {
   onSubmit: (question: string) => void;
+  onStop?: () => void;
+  onOpenSqlConsole: () => void;
   loading: boolean;
+  mode: "fast" | "deep";
+  onModeChange: (mode: "fast" | "deep") => void;
+  disabled?: boolean;
 }
 
-export function ChatInput({ onSubmit, loading }: Props) {
+export function ChatInput({
+  onSubmit,
+  onStop,
+  onOpenSqlConsole,
+  loading,
+  mode,
+  onModeChange,
+  disabled = false,
+}: Props) {
   const [value, setValue] = useState("");
-  const [focused, setFocused] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 150) + "px";
+  }, [value]);
 
   const submit = () => {
     const q = value.trim();
-    if (!q || loading) return;
+    if (!q || loading || disabled) return;
     onSubmit(q);
     setValue("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
-  // Auto-resize textarea
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 140) + "px";
-    }
-  }, [value]);
-
-  const isActive = focused || loading;
-
   return (
-    <div style={{
-      background: "var(--surface)",
-      border: `1.5px solid ${isActive ? (loading ? "rgba(15,122,255,0.35)" : "var(--border-strong)") : "var(--border)"}`,
-      borderRadius: 16,
-      padding: "12px 14px 12px 18px",
-      display: "flex",
-      alignItems: "flex-end",
-      gap: 10,
-      transition: "border-color 0.18s ease, box-shadow 0.18s ease",
-      boxShadow: isActive
-        ? loading
-          ? "0 0 0 3px rgba(15,122,255,0.08), var(--shadow-md)"
-          : "0 0 0 3px rgba(0,0,0,0.04), var(--shadow-md)"
-        : "var(--shadow-sm)",
-    }}>
-
-      {/* Textarea */}
+    <div
+      className="chat-composer border p-3 transition-all"
+      style={{
+        background: "var(--surface)",
+        borderColor: loading ? "var(--accent-border)" : "var(--border-strong)",
+        boxShadow: "var(--shadow-md)",
+      }}
+    >
       <textarea
         ref={textareaRef}
         value={value}
@@ -56,101 +57,109 @@ export function ChatInput({ onSubmit, loading }: Props) {
             submit();
           }
         }}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        placeholder={loading ? "Analysiere…" : "Stelle eine Frage zu deinen Daten…"}
+        placeholder={
+          disabled
+            ? "KI-Zugang in den Einstellungen hinterlegen, um Fragen in Alltagssprache zu stellen…"
+            : loading
+              ? "Analyse läuft…"
+              : "Stelle eine Frage oder Folgefrage zu deinen Daten…"
+        }
         rows={1}
-        disabled={loading}
+        disabled={loading || disabled}
+        aria-label="Deine Frage"
+        className="block w-full resize-none bg-transparent text-sm leading-relaxed px-3 py-1"
         style={{
-          flex: 1,
-          resize: "none",
-          outline: "none",
-          background: "transparent",
-          border: "none",
           color: "var(--text-primary)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 14.5,
-          lineHeight: 1.6,
-          minHeight: 26,
-          maxHeight: 140,
-          overflow: "auto",
-          letterSpacing: "-0.01em",
-          opacity: loading ? 0.5 : 1,
+          minHeight: 28,
+          maxHeight: 150,
         }}
       />
 
-      {/* Right side: hint + send button */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-        {/* Keyboard hint */}
-        {value.trim() && !loading && (
-          <span style={{
-            fontSize: 11,
-            color: "var(--text-tertiary)",
-            fontFamily: "var(--font-mono)",
-            whiteSpace: "nowrap",
-            opacity: focused ? 1 : 0,
-            transition: "opacity 0.15s",
-          }}>
-            ↵ senden
+      <div className="mt-2 pt-2 border-t flex items-center justify-between gap-2" style={{ borderColor: "var(--border)" }}>
+        {/* Modus-Umschalter + SQL-Konsole */}
+        <div className="flex items-center gap-1.5">
+          <div
+            className="inline-flex items-center p-0.5 rounded-lg border"
+            style={{ background: "var(--bg-subtle)", borderColor: "var(--border)" }}
+          >
+            <button
+              type="button"
+              onClick={() => onModeChange("fast")}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium transition-colors"
+              style={{
+                background: mode === "fast" ? "var(--surface)" : "transparent",
+                color: mode === "fast" ? "var(--text-primary)" : "var(--text-tertiary)",
+                boxShadow: mode === "fast" ? "var(--shadow-sm)" : "none",
+              }}
+              title="Schnelle Antworten für tägliche Fragen"
+            >
+              <Zap className="w-3 h-3" style={{ color: mode === "fast" ? "var(--accent)" : undefined }} />
+              Schnell
+            </button>
+            <button
+              type="button"
+              onClick={() => onModeChange("deep")}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium transition-colors"
+              style={{
+                background: mode === "deep" ? "var(--surface)" : "transparent",
+                color: mode === "deep" ? "var(--text-primary)" : "var(--text-tertiary)",
+                boxShadow: mode === "deep" ? "var(--shadow-sm)" : "none",
+              }}
+              title="Gründliche Analyse für komplexe Fragen"
+            >
+              <Brain className="w-3 h-3" style={{ color: mode === "deep" ? "var(--accent)" : undefined }} />
+              Gründlich
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSqlConsole}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11.5px] font-mono transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              background: "var(--bg-subtle)",
+              borderColor: "var(--border)",
+              color: "var(--text-secondary)",
+            }}
+            title="SQL und Python ohne KI ausführen"
+          >
+            <Terminal className="w-3 h-3" />
+            Konsole
+          </button>
+        </div>
+
+        {/* Senden / Stoppen */}
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline text-[11px] font-mono" style={{ color: "var(--text-tertiary)" }}>
+            Enter senden · Shift+Enter Umbruch
           </span>
-        )}
-
-        {/* Send / loading button */}
-        <button
-          onClick={submit}
-          disabled={!value.trim() || loading}
-          style={{
-            width: 34,
-            height: 34,
-            flexShrink: 0,
-            borderRadius: 10,
-            border: "none",
-            background: loading
-              ? "var(--bg-hover)"
-              : !value.trim()
-                ? "var(--bg-hover)"
-                : "var(--text-primary)",
-            cursor: !value.trim() || loading ? "default" : "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            transition: "all 0.18s ease",
-            transform: value.trim() && !loading ? "scale(1)" : "scale(0.95)",
-            opacity: !value.trim() && !loading ? 0.35 : 1,
-          }}
-          onMouseEnter={e => {
-            if (value.trim() && !loading) {
-              e.currentTarget.style.transform = "scale(1.06)";
-              e.currentTarget.style.background = "#111";
-            }
-          }}
-          onMouseLeave={e => {
-            if (value.trim() && !loading) {
-              e.currentTarget.style.transform = "scale(1)";
-              e.currentTarget.style.background = "var(--text-primary)";
-            }
-          }}
-        >
           {loading ? (
-            <div style={{
-              width: 14, height: 14,
-              border: "1.5px solid var(--border-strong)",
-              borderTop: "1.5px solid var(--accent-blue)",
-              borderRadius: "50%",
-              animation: "spin 0.75s linear infinite",
-            }}/>
+            <button
+              type="button"
+              onClick={onStop}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-white"
+              style={{ background: "var(--red)" }}
+            >
+              <Square className="w-3 h-3 fill-current" />
+              Stopp
+            </button>
           ) : (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13"/>
-              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-            </svg>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={!value.trim() || disabled}
+              aria-label="Frage senden"
+              className="w-8 h-8 rounded-xl flex items-center justify-center transition-all disabled:opacity-35"
+              style={{
+                background: value.trim() && !disabled ? "var(--text-primary)" : "var(--bg-hover)",
+                color: value.trim() && !disabled ? "var(--bg)" : "var(--text-tertiary)",
+              }}
+            >
+              <Send className="w-3.5 h-3.5" />
+            </button>
           )}
-        </button>
+        </div>
       </div>
-
-      <style>{`
-        textarea::placeholder { color: var(--text-placeholder); }
-      `}</style>
     </div>
   );
 }

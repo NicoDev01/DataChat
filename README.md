@@ -1,264 +1,174 @@
+<div align="center">
+
 # DataChat
 
-Standalone-Webanwendung zum Hochladen von Datenbankdateien und Abfragen in natürlicher Sprache (Deutsch). Das Tool generiert SQL, führt es aus und liefert professionelle Antworten mit Tabellen und Charts.
+**Frag deine Tabellen auf Deutsch. DataChat rechnet die Antwort mit SQL und Python nach und zeigt sie als Diagramm.**
 
----
+Excel, CSV oder Datenbank hochladen, eine Frage stellen und eine Antwort bekommen, deren Zahlen aus echten Abfragen stammen.
+Läuft lokal auf dem eigenen Rechner. Die KI bekommt Spaltenprofile, kleine Stammdatentabellen und Abfrageergebnisse, aber keine ganzen großen Tabellen. Mit Ollama bleibt alles offline.
 
-## Was ist DataChat?
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![DuckDB](https://img.shields.io/badge/DuckDB-FFF000?logo=duckdb&logoColor=black)
+![React](https://img.shields.io/badge/React_18-20232A?logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![ECharts](https://img.shields.io/badge/Apache_ECharts-AA344D?logo=apacheecharts&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-120_bestanden-2E7D32)
 
-DataChat ist kein SaaS-Produkt und kein BI-Tool. Es ist ein **lokales Analyse-Interface** für strukturierte Daten:
+<img src="docs/screenshots/answer.png" alt="DataChat beantwortet eine Frage zu Umsatz je Produktkategorie und Region mit einem gestapelten Balkendiagramm" width="100%">
 
-- Datei hochladen (CSV, Excel, SQLite, SQL-Dump)
-- Auf Deutsch fragen: *"Welche Kunden haben im letzten Jahr mehr als 5 Bestellungen aufgegeben?"*
-- Antwort als Text + SQL + Tabelle + Chart
+</div>
 
-Die KI übernimmt die SQL-Generierung vollständig. Der Nutzer braucht keine SQL-Kenntnisse.
+## Worum es geht
 
----
+Viele kleine Firmen haben ihre Zahlen in Excel-Listen und Datenbankexporten, aber niemanden, der SQL schreibt. Ein normaler Chatbot hilft dort wenig: Er rät Zahlen, verwechselt Spalten und rechnet Prozente im Kopf.
 
-## Aktueller Stand (März 2026)
+DataChat lässt die KI deshalb nicht antworten, sondern arbeiten. Sie schreibt SQL-Abfragen und Python-Auswertungen, führt sie in einer abgeschotteten Umgebung aus und darf in der Antwort nur Zahlen nennen, die in einem Ergebnis stehen. Eine Prüfung vergleicht jede genannte Zahl mit den berechneten Ergebnissen. Fehlt der Beleg, rechnet die KI nach, bevor die Antwort erscheint.
 
-Das System ist funktionsfähig und wurde über mehrere Evaluierungsrunden mit Northwind-Daten und eigenen Testdatenbanken optimiert. Die zuletzt gemessenen Scores lagen bei **8.3–8.8 / 10** über 25 Testfragen.
+## Funktionen
 
-**Was gut funktioniert:**
-- Komplexe JOINs über mehrere Tabellen (Northwind-style)
-- Window-Funktionen (RANK, DENSE_RANK) für Top-N-pro-Gruppe-Analysen
-- Korrekte Aggregationsebene (Auftragsebene vs. Positionsebene)
-- Leere Ergebnisse werden klassifiziert statt ignoriert (VALIDE_LEER / DATEN_FEHLEN / UNPLAUSIBEL)
-- Formatierte Zahlen (Währungssymbole, Tausendertrennzeichen) werden vor CAST bereinigt
-- Datumsformate werden automatisch erkannt (DD.MM.YYYY, YYYY-MM-DD, MM/DD/YYYY)
-- Reservierte Schlüsselwörter als Tabellennamen (z.B. `order`) werden automatisch gequotet
-
-**Bekannte Schwächen / offene Punkte:**
-- SDK-Migration: Codebase nutzt noch `google.generativeai` — Migration zu `google.genai` ausstehend (FutureWarning)
-- Keine Authentifizierung — nur für lokale/interne Nutzung gedacht
-- Session-Daten liegen im RAM (kein Persistenz-Layer) — Neustart löscht alle Sessions
-- Dateilimit: 20 MB
-
----
-
-## Tech Stack
-
-| Schicht | Technologie |
+| | |
 |---|---|
-| Backend | Python 3.13, FastAPI, Uvicorn |
-| KI — SQL-Generierung | Gemini Flash (google-genai) |
-| KI — Antwort-Interpretation | Gemini Pro (google-genai) |
-| Datenbank (Runtime) | SQLite in-memory (pro Session) |
-| Datenbank-Parsing | pandas, openpyxl |
-| Frontend | React 18, TypeScript, Vite |
-| Charts | Recharts |
-| Styling | Tailwind CSS, Custom CSS (Dark Theme) |
+| **Import aus fast jeder Quelle** | CSV, TSV, Excel (XLSX, XLSM, XLS, ODS), Parquet, JSON, XML, SQLite, DuckDB, SQL-Dumps und ZIP. Dazu Einfügen aus der Zwischenablage, Google Sheets und Web-Links (mit SSRF-Schutz) sowie schreibgeschützte Snapshots aus PostgreSQL und MySQL. |
+| **Deutsche Zahlen und Daten** | `1.234,56 €`, `31.12.2025` und Titelzeilen über der Kopfzeile werden erkannt. Führende Nullen und gemischte Einheiten bleiben erhalten. |
+| **Datenqualität beim Import** | Punktzahl von 0 bis 100 mit Hinweisen zu Lücken, Dubletten, Ausreißern je Einheit, verwaisten Schlüsseln, abgeschnittenen Excel-Exporten (65.535 Zeilen) und Widersprüchen, etwa wenn ein genannter Jahresumsatz nicht zur Summe der Aufträge passt. |
+| **Antworten mit Beleg** | Erst ein Satz mit der direkten Antwort, darunter die ausführliche Fassung, Diagramme als Tabs und der vollständige Rechenweg mit SQL, Python, Dauer, Tokens und Kosten. |
+| **Statistik** | Gruppenvergleiche mit Welch-Test, Rangtest und Effektstärke, Trend und Saisonalität, Prognosen, Zerlegung von Veränderungen nach Segmenten. |
+| **Diagramme** | Automatische Wahl zwischen Kennzahl, Balken, gestapelt, Linie, Fläche, Kombi mit zwei Achsen, Kreis, Streuung und Heatmap. Einheiten werden erkannt, Export als PNG. |
+| **Ohne KI nutzbar** | Datenübersicht je Spalte und Vergleiche wie „Umsatz je Region“ rechnen direkt in DuckDB. |
+| **Berichte** | Antworten anheften und als HTML oder PDF exportieren, Ergebnisse als CSV oder JSON. |
+| **Freie Modellwahl** | OpenRouter und andere OpenAI-kompatible APIs, Google Gemini oder vollständig lokal über Ollama. Ein schnelles und ein gründliches Modell, dazu ein Ausweichmodell bei Ausfällen. |
 
----
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/overview.png" alt="Datenübersicht mit Datenqualität, Auffälligkeiten und vorgeschlagenen Fragen"></td>
+    <td width="50%"><img src="docs/screenshots/answer-dark.png" alt="Monatsumsatz als Kombi-Diagramm im dunklen Farbschema"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Datenübersicht nach dem Import: Qualität, Auffälligkeiten, passende Fragen</sub></td>
+    <td align="center"><sub>Zeitreihe mit zwei Achsen im dunklen Farbschema</sub></td>
+  </tr>
+</table>
+
+## So entsteht eine Antwort
+
+```mermaid
+flowchart LR
+    A[Datei, Link oder Datenbank] --> B[Import und Normalisierung]
+    B --> C[(DuckDB pro Sitzung)]
+    B --> D[Profil und Datenqualität]
+    D --> E{KI-Agent}
+    Q[Frage auf Deutsch] --> E
+    E -- run_sql --> F[SQL-Wächter<br/>nur Lesen, Zeitlimit]
+    E -- run_python --> G[Python-Sandbox<br/>pandas, scipy, statsmodels]
+    E -- compare_groups --> H[Statistik-Werkzeuge]
+    F --> C
+    G --> C
+    F & G & H --> E
+    E --> I[Belegprüfung<br/>jede Zahl im Ergebnis?]
+    I -- nein --> E
+    I -- ja --> J[Antwort, Diagramme, Rechenweg]
+```
+
+1. **Import:** Jede Datei wird verlustfrei in eine eigene DuckDB-Datenbank geladen. Dabei entstehen ein Spaltenprofil mit exakten Werteanzahlen, Wertebereichen und Beispielen, geprüfte Tabellenbeziehungen und die Datenqualitätsbewertung.
+2. **Planung:** Die KI bekommt Profil, Beziehungen und Qualitätshinweise, kleine Stammdatentabellen vollständig. Rohdaten großer Tabellen sieht sie nicht.
+3. **Rechnen:** Die KI ruft Werkzeuge auf. SQL läuft schreibgeschützt mit Zeitlimit, Python in einem eigenen Prozess ohne Datei-, Netzwerk- und Prozesszugriff.
+4. **Prüfen:** Jeder Betrag und jeder Prozentsatz in der Antwort muss in einem Ergebnis stehen oder sich daraus ableiten lassen. Sonst rechnet die KI nach und überarbeitet nur die betroffenen Sätze.
+
+## Sicherheit
+
+- **SQL in zwei Schichten:** `sqlglot` lässt nur lesende Abfragen zu. DuckDB läuft zusätzlich mit `read_only=True` und `enable_external_access = false`, lange Abfragen werden nach einem Zeitlimit abgebrochen.
+- **Python-Sandbox:** eigener Prozess ohne API-Schlüssel, Prüfung des Codes vor dem Start, erlaubte Module als Liste und ein Audit-Hook, der Datei-, Netzwerk- und Prozesszugriffe zur Laufzeit blockiert.
+- **Import aus dem Netz:** Links und jede Weiterleitung werden vor dem Abruf gegen interne und private Adressen geprüft.
+- **Schlüssel:** API-Schlüssel stehen nur in `.env` oder den lokalen Einstellungen und werden von der API maskiert ausgegeben.
+- **Betrieb:** gedacht für den eigenen Rechner. Für einen Server gibt es Basic Auth (`DATACHAT_USER`, `DATACHAT_PASSWORD`) und eine Compose-Vorlage mit getrennten, abgeschotteten Arbeitsbereichen ([compose.workspaces.yaml](compose.workspaces.yaml)). Weitere Hinweise stehen in [ANALYSE.md](ANALYSE.md).
+
+## Qualität messen
+
+Neben 120 automatisierten Tests gibt es einen Prüfsatz mit echten Firmendaten und bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er rechnet die richtigen Werte per SQL selbst aus, stellt die Fragen an das eingestellte Modell und prüft die Antworttexte. Geprüft wird zum Beispiel, ob die Antwort einen Widerspruch zwischen Jahresumsatz und Auftragssumme nennt, einen unvollständigen letzten Monat erkennt oder einen an der Excel-Grenze abgeschnittenen Export bemerkt.
+
+| Modell (Modus „Schnell“) | Prüfungen bestanden | Kosten pro Lauf | Modellanfragen |
+|---|---|---|---|
+| DeepSeek V4.1 Flash über OpenRouter | 12 von 13 | 0,035 $ | 26 für 6 Fragen |
+
+```powershell
+cd backend
+../.venv/Scripts/python.exe eval_real.py --mode fast --wesertech <Excel-Datei> --adventureworks <ZIP-Datei>
+```
+
+## Schnellstart
+
+Voraussetzungen: Python 3.12, Node.js 22 und [uv](https://docs.astral.sh/uv/).
+
+```powershell
+# 1. Python-Umgebung
+uv venv .venv
+uv pip install --python .venv/Scripts/python.exe -r backend/requirements.txt
+
+# 2. Oberfläche bauen
+npm --prefix frontend ci
+npm --prefix frontend run build
+
+# 3. Starten (liefert auch die Oberfläche aus)
+cd backend
+../.venv/Scripts/uvicorn.exe main:app --port 8090
+```
+
+Dann http://127.0.0.1:8090 öffnen, auf **Mit Beispieldaten starten** klicken und den KI-Anbieter über das Zahnrad oben rechts eintragen. Alternativ `backend/.env` nach [backend/.env.example](backend/.env.example) anlegen.
+
+**Mit Docker:**
+
+```bash
+docker build -t datachat .
+docker run -p 8080:8080 -v datachat-data:/app/data datachat
+```
+
+**Entwicklung:**
+
+```bash
+cd frontend && npm run dev          # http://localhost:5173, leitet /api an Port 8090 weiter
+PYTHONPATH=backend .venv/Scripts/pytest.exe -q backend/tests   # Backend-Tests
+```
+
+## KI-Anbieter
+
+| Anbieter | Wofür | Einstellung |
+|---|---|---|
+| OpenRouter oder OpenAI-kompatibel | Freie Wahl, etwa DeepSeek für schnelle und Claude Sonnet für gründliche Analysen | `LLM_PROVIDER=openai_compatible`, `OPENAI_BASE_URL`, `OPENAI_API_KEY` |
+| Google Gemini | Gemini Interactions API | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY` |
+| Ollama | Vollständig offline, kein Schlüssel nötig | `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` |
+
+Alle Werte lassen sich auch im Browser ändern. Sie werden in `backend/data/settings.json` gespeichert, das nicht im Repository landet.
 
 ## Projektstruktur
 
 ```
-DataChat/
-├── backend/
-│   ├── main.py                  # FastAPI App, CORS
-│   ├── config.py                # API-Keys, Modellnamen
-│   ├── requirements.txt
-│   ├── routes/
-│   │   ├── upload.py            # POST /api/upload
-│   │   └── query.py             # POST /api/query
-│   └── services/
-│       ├── parser.py            # Datei → SQLite-Schema
-│       ├── sql_agent.py         # Frage → SQL → Ausführung
-│       ├── interpreter.py       # Daten → natürliche Antwort
-│       ├── chart.py             # Chart-Typ-Erkennung
-│       └── session.py           # In-Memory Session-Verwaltung
-└── frontend/
-    ├── index.html
-    ├── src/
-    │   ├── App.tsx
-    │   ├── main.tsx
-    │   ├── types.ts
-    │   ├── index.css            # Dark Theme, CSS-Variablen
-    │   ├── api/client.ts        # Axios-Wrapper
-    │   └── components/
-    │       ├── UploadZone.tsx
-    │       ├── SchemaInfo.tsx
-    │       ├── ChatInput.tsx
-    │       └── AnswerCard.tsx
-    └── package.json
+backend/
+  main.py                  FastAPI-App, liefert auch das gebaute Frontend aus
+  routes/                  sessions.py (Import, Sitzungen), query.py (Fragen, SQL, Export)
+  services/
+    ingest.py              Import, Normalisierung, Profil, Datenqualität, Demodaten
+    agent.py               Werkzeugschleife für alle Anbieter, Belegprüfung, Messwerte
+    sql_guard.py           SQL-Prüfung und schreibgeschützte Ausführung
+    python_sandbox.py      Python in eigenem Prozess (mit python_worker.py, sandbox_policy.py)
+    stat_tools.py          Gruppenvergleiche und Tests
+    insights.py            Kennzahlen zu Ergebnissen, Belegprüfung der Antwort
+    chart.py               Wahl von Diagrammtyp und Einheit
+  tests/                   Pytest-Suite
+  eval_real.py             Prüfsatz mit echten Daten
+frontend/src/
+  App.tsx                  Sitzungen, Streaming, Chat
+  components/              AnswerCard, ChartView, Overview, Sidebar, UploadZone, ReportModal und weitere
 ```
+
+## Technik
+
+**Backend:** FastAPI, DuckDB, sqlglot, pandas, NumPy, SciPy, statsmodels, scikit-learn, httpx
+**Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Apache ECharts (tree-shaken), Motion, Lucide
+**KI:** OpenAI-kompatible Chat-API mit Streaming und Prompt-Caching, Google GenAI SDK, Ollama
 
 ---
 
-## Setup
-
-### Voraussetzungen
-
-- Python 3.9+
-- Node.js 18+
-- Gemini API Key (von Google AI Studio)
-
-### Backend starten
-
-```bash
-cd backend
-pip install -r requirements.txt
-
-# API-Key setzen (oder in .env hinterlegen)
-export GEMINI_API_KEY=your_key_here
-
-uvicorn main:app --port 8090 --reload
-```
-
-### Frontend starten
-
-```bash
-cd frontend
-npm install
-npm run dev
-# Läuft auf http://localhost:5173
-```
-
-### Umgebungsvariablen (`backend/.env`)
-
-```
-GEMINI_API_KEY=your_key_here
-```
-
----
-
-## Architektur-Überblick
-
-### Request-Flow
-
-```
-Datei-Upload
-    → parser.py: Datei lesen, Tabellen erkennen, Schema generieren
-    → SQLite in-memory DB aufbauen
-    → Session mit Schema-Description speichern
-
-Frage stellen
-    → sql_agent.py: Schema + Frage → Gemini Flash → SQL
-    → apply_sqlite_compat(): deterministische SQL-Korrekturen
-    → SQL ausführen → (columns, rows, error)
-    → Bei Fehler: 1 Retry mit Fehlermeldung an LLM
-    → interpreter.py: Daten + Frage → Gemini Pro → Antwort-Text
-    → chart.py: Chart-Typ aus Spaltenstruktur ableiten
-    → Antwort zurück an Frontend
-```
-
-### Schema-Description
-
-Der Kern der SQL-Qualität liegt in `parser.py`. Die Schema-Description ist kein simples `CREATE TABLE` — sie enthält:
-
-- Spaltentypen inkl. erkannter Semantik (ORDINAL, MIXED-TYPE, Datum-Format)
-- Numerische Besonderheiten (Währungssymbol, Tausendertrennzeichen)
-- Verpflichtende JOIN-Syntax in direkter SQL-Form (`JOIN shipper ON "order".shipvia = shipper.id`)
-- FK-Beziehungen über drei Strategien erkannt:
-  - Str.1: Gleicher Spaltenname in beiden Tabellen mit wertbasiertem Match
-  - Str.1b: `XYZid`-Spalte → Tabelle `XYZ` mit `id`-Spalte (Northwind-Pattern)
-  - Str.2: Numerischer `_id`-Suffix → rowid-Fallback
-
-### SQL-Compat-Layer (`apply_sqlite_compat`)
-
-Deterministisch, kein LLM, läuft immer:
-
-- `ILIKE` → `LIKE`
-- `WITH ROLLUP/CUBE` entfernen
-- `LIMIT x,y` → `LIMIT y OFFSET x`
-- `TRUE/FALSE` → `1/0`
-- `STDDEV/VARIANCE` → manuelle Berechnung
-- `MEDIAN` → `AVG`-Fallback
-- `FILTER(WHERE ...)` → `CASE WHEN`
-- Reservierte Schlüsselwörter automatisch quoten (`order` → `"order"`)
-- Bug-Fix: `"order.col"` (falsch gequotet) → `"order".col`
-
----
-
-## KI-Konfiguration
-
-### Modelle (`config.py`)
-
-```python
-GEMINI_FLASH_MODEL = "gemini-2.5-flash-preview"   # SQL-Generierung
-GEMINI_PRO_MODEL   = "gemini-2.5-pro-preview"     # Antwort-Interpretation
-```
-
-### System-Prompt-Regeln (sql_agent.py)
-
-Die SQL-Qualität wird durch ca. 25 explizite Prompt-Regeln gesteuert, iterativ aus Evaluierungsrunden entwickelt. Wichtigste Kategorien:
-
-| Kategorie | Regel |
-|---|---|
-| JOINs | Verpflichtende JOIN-Syntax aus Schema exakt kopieren |
-| Primärschlüssel | PK heißt `id`, nicht `productid`/`customerid` |
-| Quoting | Tabellennamen allein quoten, nie `"table.col"` |
-| Spalten-Aliase | Bei gleichnamigen Spalten aus verschiedenen Tabellen immer `AS` |
-| NOT IN | Verboten — stattdessen `NOT EXISTS` oder `LEFT JOIN ... IS NULL` |
-| Aggregation | Auftragsebene vor Mittelwertbildung (Subquery-first) |
-| Zeitreferenz | `MAX(datum)` statt `date('now')` bei historischen Daten |
-| Soft-Delete | `deleted_at IS NULL` automatisch hinzufügen |
-| Division | Immer `NULLIF` im Nenner |
-
-### Interpreter-Qualität (`interpreter.py`)
-
-- Leere Ergebnisse werden klassifiziert, bevor der Interpreter antwortet
-- Plausibilitäts-Check: Wenn ≥40% der Zeilen denselben Aggregatwert haben → Hinweis auf möglichen JOIN-Multiplikationsfehler
-- Antwort-Stil: 2–5 Sätze, Business-Report-Ton, immer Schlussfolgerung
-
----
-
-## Unterstützte Dateiformate
-
-| Format | Verarbeitung |
-|---|---|
-| `.csv` | pandas, Encoding-Erkennung, Trennzeichen-Erkennung |
-| `.xlsx` / `.xls` | openpyxl / xlrd via pandas |
-| `.db` / `.sqlite` | Direktes Einlesen als SQLite |
-| `.sql` | Schema + INSERT-Statements als Script ausführen |
-
-Limit: 20 MB pro Datei.
-
----
-
-## Bekannte Stolpersteine
-
-**Northwind-Datenbank:**
-- Tabelle heißt `order` (reserviertes SQL-Schlüsselwort) → immer `"order"` quoten
-- PK ist `id`, FK in Kindtabellen ist `orderid`/`customerid` etc. — der Prompt erklärt das explizit
-
-**JOIN-Erkennung:**
-- Funktioniert zuverlässig für Standard-Patterns
-- Edge Case: Wenn FK-Spaltenname und PK-Spaltenname gar keine gemeinsame Basis haben, wird kein JOIN erkannt → manuell im Schema nachpflegen möglich
-
-**Formatierte Zahlen:**
-- `parser.py` erkennt Währungssymbole und Tausendertrennzeichen in Stichproben
-- Wenn weniger als 30% der Werte das Symbol enthalten, wird es nicht erkannt
-
----
-
-## Entwicklung fortsetzen
-
-### Nächste sinnvolle Schritte
-
-1. **SDK-Migration**: `google.generativeai` → `google.genai` (FutureWarning aktiv, API funktioniert noch)
-2. **Session-Persistenz**: Sessions überleben aktuell keinen Server-Neustart — SQLite-Datei als Session-Store
-3. **Multi-File-Support**: Mehrere Dateien in einer Session verknüpfen
-4. **Streaming**: Antwort-Text per SSE streamen statt auf vollständige Antwort warten
-5. **Chart-Auswahl**: Nutzer kann Chart-Typ manuell überschreiben
-
-### Evaluierung
-
-Neue SQL-Qualität testen:
-- 5 Fragen pro Kategorie (JOINs, Aggregation, Filter, Zeitreihen, Ranking)
-- Jede Frage mit SQL-Note (0–5) und Antwort-Note (0–5) bewerten
-- Fehler direkt als neue Prompt-Regel in `sql_agent.py` eintragen
-
-### Wo was liegt (Kurzreferenz)
-
-| Aufgabe | Datei |
-|---|---|
-| Prompt-Regeln ändern | `backend/services/sql_agent.py` → `run_query()` |
-| JOIN-Erkennung verbessern | `backend/services/parser.py` → `_infer_join_relationships()` |
-| Leere-Ergebnis-Klassifikation | `backend/services/interpreter.py` → `_classify_empty_result()` |
-| Chart-Logik | `backend/services/chart.py` |
-| Modellnamen | `backend/config.py` |
-| Frontend-Design | `frontend/src/index.css`, `frontend/src/App.tsx` |
-| Neue Komponente | `frontend/src/components/` |
+<div align="center">
+<sub>Entwickelt von <a href="https://github.com/NicoDev01">NicoDev01</a></sub>
+</div>

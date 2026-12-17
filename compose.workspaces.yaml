@@ -1,0 +1,33 @@
+# Two independent local workspaces. Supply passwords via the shell or an external env file.
+x-workspace: &workspace
+  build: .
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+  pids_limit: 192
+  mem_limit: 2g
+
+services:
+  workspace-a:
+    <<: *workspace
+    ports: ["127.0.0.1:8092:8080"]
+    volumes: ["workspace-a:/app/data"]
+    environment:
+      DATACHAT_USER: team-a
+      DATACHAT_PASSWORD: ${DATACHAT_PASSWORD_A:?Set DATACHAT_PASSWORD_A}
+      HOME: /tmp
+  workspace-b:
+    <<: *workspace
+    ports: ["127.0.0.1:8093:8080"]
+    volumes: ["workspace-b:/app/data"]
+    environment:
+      DATACHAT_USER: team-b
+      DATACHAT_PASSWORD: ${DATACHAT_PASSWORD_B:?Set DATACHAT_PASSWORD_B}
+      HOME: /tmp
+
+volumes:
+  workspace-a:
+  workspace-b:

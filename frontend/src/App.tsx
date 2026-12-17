@@ -1,753 +1,911 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChartNoAxesColumn,
+  FileText,
+  FlaskConical,
+  History,
+  Loader2,
+  Moon,
+  PanelLeft,
+  Play,
+  Settings,
+  Sparkles,
+  Sun,
+  Terminal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { api } from "./api/client";
-import type { UploadResponse, QueryResponse } from "./types";
+import type {
+  ChatMessage,
+  HealthInfo,
+  LlmSettings,
+  SessionDetail,
+  SessionSummary,
+} from "./types";
+import type { ExampleAnalysis } from "./components/ExamplesShowcase";
 import { UploadZone } from "./components/UploadZone";
-import { SchemaInfo } from "./components/SchemaInfo";
-import { ChatInput } from "./components/ChatInput";
+import { Sidebar } from "./components/Sidebar";
 import { AnswerCard } from "./components/AnswerCard";
+import { Overview } from "./components/Overview";
+import { ChatInput } from "./components/ChatInput";
+import { TablePreviewModal } from "./components/TablePreviewModal";
+import { SettingsModal } from "./components/SettingsModal";
 
-// ── Demo data ─────────────────────────────────────────────
-// 3 looping demo scenarios — each shows: question → answer stat + mini chart
-const DEMOS = [
-  {
-    question: "Welcher Monat hatte den höchsten Umsatz?",
-    stat: "€ 284.900",
-    label: "November 2024",
-    tag: "Top-Monat",
-    bars: [62, 71, 58, 80, 74, 55, 68, 76, 83, 90, 100, 87],
-    barLabels: ["J","F","M","A","M","J","J","A","S","O","N","D"],
-    highlightIdx: 10,
-  },
-  {
-    question: "Wie viele Kunden haben mehr als 3x bestellt?",
-    stat: "1.847",
-    label: "Stammkunden",
-    tag: "Segment",
-    bars: [22, 34, 18, 40, 55, 63, 71, 58, 44, 38],
-    barLabels: ["<1","1","2","3","4","5","6","7","8","9+"],
-    highlightIdx: 5,
-  },
-  {
-    question: "Welches Produkt hat die höchste Retourenquote?",
-    stat: "18,4 %",
-    label: "Produkt XR-7",
-    tag: "Ausreißer",
-    bars: [5, 8, 6, 12, 7, 18, 9, 4, 11, 7],
-    barLabels: ["A","B","C","D","E","F","G","H","I","J"],
-    highlightIdx: 5,
-  },
-];
+const ExamplesShowcase = lazy(() => import("./components/ExamplesShowcase"));
+const ReportModal = lazy(() => import("./components/ReportModal").then((m) => ({ default: m.ReportModal })));
 
-const CAPABILITIES = [
-  { label: "Trends analysieren",        mono: "GROUP BY monat" },
-  { label: "Top-N Rankings",            mono: "ORDER BY … LIMIT 10" },
-  { label: "Ausreißer finden",          mono: "WHERE wert > AVG(…)" },
-  { label: "Tabellen verknüpfen",       mono: "JOIN ON id" },
-  { label: "Aggregationen",             mono: "SUM · AVG · COUNT" },
-  { label: "Zeitreihen",                mono: "strftime('%Y-%m', …)" },
-  { label: "Segmentierung",             mono: "CASE WHEN … THEN" },
-  { label: "Pivot-Auswertungen",        mono: "GROUP BY a, b" },
-  { label: "Duplikate erkennen",        mono: "HAVING COUNT(*) > 1" },
-  { label: "Prozentwerte berechnen",    mono: "val * 100.0 / SUM(val)" },
-  { label: "Fehlende Werte finden",     mono: "WHERE spalte IS NULL" },
-  { label: "Kumulative Summen",         mono: "SUM(…) OVER (ORDER BY …)" },
-];
+const LS_SESSION_KEY = "datachat_last_session_id";
+const LS_THEME_KEY = "datachat_theme";
 
-// ── Demo component ────────────────────────────────────────
-function DemoConversation() {
-  const [demoIdx, setDemoIdx] = useState(0);
-  const [showAnswer, setShowAnswer] = useState(false);
-  const [showThinking, setShowThinking] = useState(false);
+const AUTO_ANALYSIS_PROMPT =
+  "Welche Kennzahlen und Auffälligkeiten sind am wichtigsten? Zeige mir in bis zu drei Diagrammen, wie sich die Werte entwickeln oder zwischen Gruppen unterscheiden. Erkläre kurz, was sich daraus ableiten lässt und welche Grenzen die Daten haben.";
 
-  useEffect(() => {
-    setShowAnswer(false);
-    setShowThinking(false);
-    const t1 = setTimeout(() => setShowThinking(true), 900);
-    const t2 = setTimeout(() => { setShowThinking(false); setShowAnswer(true); }, 2000);
-    const t3 = setTimeout(() => {
-      setShowAnswer(false);
-      setDemoIdx(i => (i + 1) % DEMOS.length);
-    }, 5200);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
-  }, [demoIdx]);
-
-  const demo = DEMOS[demoIdx];
-  const maxBar = Math.max(...demo.bars);
-
-  return (
-    <div style={{ width: "100%", maxWidth: 480 }}>
-      {/* Fixed-height card — no layout shift */}
-      <div style={{
-        background: "var(--bg)",
-        border: "1px solid var(--border)",
-        borderRadius: 20,
-        overflow: "hidden",
-        boxShadow: "var(--shadow-lg)",
-        /* Fixed total height = padding-top(24) + question(~52) + gap(16) + answer(~148) + padding-bot(24) = 264 */
-        height: 296,
-        display: "flex",
-        flexDirection: "column",
-      }}>
-        <div style={{
-          flex: 1,
-          padding: "24px 24px 20px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 16,
-          overflow: "hidden",
-        }}>
-
-          {/* ── Question — always visible, fades on new demo ── */}
-          <div
-            key={`q-${demoIdx}`}
-            className="demo-bubble"
-            style={{ display: "flex", alignItems: "flex-start", gap: 10, flexShrink: 0 }}
-          >
-            <div style={{
-              width: 24, height: 24, flexShrink: 0,
-              background: "var(--text-primary)",
-              borderRadius: 7,
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                <circle cx="12" cy="7" r="4"/>
-              </svg>
-            </div>
-            <span style={{
-              fontSize: 13.5,
-              color: "var(--text-primary)",
-              fontFamily: "var(--font-sans)",
-              fontWeight: 600,
-              lineHeight: 1.45,
-              letterSpacing: "-0.02em",
-              paddingTop: 2,
-            }}>
-              {demo.question}
-            </span>
-          </div>
-
-          {/* ── Response area — fixed height slot, no shift ── */}
-          <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-
-            {/* Thinking dots */}
-            <div style={{
-              position: "absolute", inset: 0,
-              display: "flex", alignItems: "flex-start", gap: 6,
-              opacity: showThinking ? 1 : 0,
-              transform: showThinking ? "translateY(0)" : "translateY(6px)",
-              transition: "opacity 0.3s ease, transform 0.3s ease",
-              pointerEvents: "none",
-            }}>
-              {[0,1,2].map(i => (
-                <div key={i} style={{
-                  width: 6, height: 6, borderRadius: "50%",
-                  background: "var(--border-strong)",
-                  animation: showThinking ? `blink-cursor 1s ease-in-out ${i * 0.18}s infinite` : "none",
-                  marginTop: 2,
-                }}/>
-              ))}
-            </div>
-
-            {/* Answer */}
-            <div style={{
-              position: "absolute", inset: 0,
-              opacity: showAnswer ? 1 : 0,
-              transform: showAnswer ? "translateY(0)" : "translateY(12px)",
-              transition: "opacity 0.45s ease, transform 0.45s cubic-bezier(0.16,1,0.3,1)",
-              pointerEvents: showAnswer ? "auto" : "none",
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}>
-              {/* Stat row */}
-              <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                <span style={{
-                  fontFamily: "var(--font-sans)",
-                  fontSize: 34,
-                  fontWeight: 800,
-                  letterSpacing: "-0.04em",
-                  color: "var(--text-primary)",
-                  lineHeight: 1,
-                }}>
-                  {demo.stat}
-                </span>
-                <span style={{
-                  fontSize: 11,
-                  fontFamily: "var(--font-mono)",
-                  color: "var(--text-tertiary)",
-                  background: "var(--bg-hover)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 999,
-                  padding: "2px 9px",
-                  fontWeight: 500,
-                  whiteSpace: "nowrap",
-                  letterSpacing: "0.01em",
-                }}>
-                  {demo.tag}
-                </span>
-              </div>
-
-              <p style={{
-                fontSize: 12,
-                color: "var(--text-tertiary)",
-                fontFamily: "var(--font-mono)",
-                letterSpacing: "0.01em",
-                lineHeight: 1,
-              }}>
-                {demo.label}
-              </p>
-
-              {/* Bar chart — fixed height 56px */}
-              <div style={{
-                display: "flex",
-                alignItems: "flex-end",
-                gap: 3,
-                height: 56,
-                marginTop: "auto",
-              }}>
-                {demo.bars.map((val, bi) => {
-                  const isHigh = bi === demo.highlightIdx;
-                  const h = Math.max(4, Math.round((val / maxBar) * 44));
-                  return (
-                    <div key={bi} style={{
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      gap: 4,
-                      height: "100%",
-                      justifyContent: "flex-end",
-                    }}>
-                      <div
-                        className={showAnswer ? "demo-bar" : ""}
-                        style={{
-                          width: "100%",
-                          height: h,
-                          background: isHigh ? "var(--text-primary)" : "var(--bg-active)",
-                          borderRadius: "2px 2px 0 0",
-                          animationDelay: showAnswer ? `${bi * 0.025}s` : "0s",
-                        }}
-                      />
-                      <span style={{
-                        fontSize: 8,
-                        color: isHigh ? "var(--text-primary)" : "var(--text-tertiary)",
-                        fontFamily: "var(--font-mono)",
-                        fontWeight: isHigh ? 700 : 400,
-                        lineHeight: 1,
-                        letterSpacing: 0,
-                      }}>
-                        {demo.barLabels[bi]}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        {/* Progress strip */}
-        <div style={{ height: 2, background: "var(--border)", flexShrink: 0, position: "relative", overflow: "hidden" }}>
-          <div
-            key={`p-${demoIdx}-${showAnswer ? "a" : showThinking ? "t" : "q"}`}
-            style={{
-              position: "absolute", top: 0, left: 0, height: "100%",
-              background: "var(--text-primary)", borderRadius: 999,
-              animation: showAnswer
-                ? "progress-bar 3.8s linear forwards"
-                : showThinking
-                  ? "progress-bar 1.2s ease-out forwards"
-                  : "none",
-              width: (!showAnswer && !showThinking) ? "0%" : undefined,
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Dot indicators */}
-      <div style={{ display: "flex", justifyContent: "center", gap: 6, marginTop: 16 }}>
-        {DEMOS.map((_, i) => (
-          <div key={i} style={{
-            width: i === demoIdx ? 20 : 6,
-            height: 6,
-            borderRadius: 999,
-            background: i === demoIdx ? "var(--text-primary)" : "var(--border-strong)",
-            transition: "all 0.35s cubic-bezier(0.16,1,0.3,1)",
-          }}/>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface HistoryEntry {
-  question: string;
-  result: QueryResponse;
+function emptyChart() {
+  return {
+    type: "none" as const,
+    data: [],
+    x_key: "",
+    y_keys: [],
+    secondary_y_key: null,
+    units: {},
+    horizontal: false,
+    available_types: [],
+    kpis: [],
+    heatmap: null,
+    gauge: null,
+  };
 }
 
 export default function App() {
-  const [upload, setUpload] = useState<UploadResponse | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = localStorage.getItem(LS_THEME_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
 
-  const handleUploaded = (result: UploadResponse) => {
-    setUpload(result);
-    setHistory([]);
-    setError(null);
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [activeSession, setActiveSession] = useState<SessionDetail | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setSidebarOpen(wide.matches);
+    const close = (e: KeyboardEvent) => { if (e.key === "Escape" && !wide.matches) setSidebarOpen(false); };
+    wide.addEventListener("change", sync);
+    window.addEventListener("keydown", close);
+    return () => {
+      wide.removeEventListener("change", sync);
+      window.removeEventListener("keydown", close);
+    };
+  }, []);
+  const [mode, setMode] = useState<"fast" | "deep">("fast");
+
+  // Streaming state
+  const [streaming, setStreaming] = useState(false);
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [liveMessage, setLiveMessage] = useState<ChatMessage | null>(null);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [failedQuestion, setFailedQuestion] = useState<{id: string; question: string} | null>(null);
+  const demo = activeSession?.files[0]?.filename === "nordlicht_handel_demo.duckdb" && activeSession.files[0].size_bytes === 0;
+  const abortRef = useRef<AbortController | null>(null);
+  const lastAnswer = useRef<HTMLDivElement>(null);
+  const examplesRef = useRef<HTMLDivElement>(null);
+  const [showExamples, setShowExamples] = useState(false);
+  useEffect(() => {
+    const section = examplesRef.current;
+    if (!section || showExamples || activeSession) return;
+    if (!("IntersectionObserver" in window)) {
+      setShowExamples(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) setShowExamples(true);
+    });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [activeSession, showExamples]);
+
+  // Modals
+  const [previewTableName, setPreviewTableName] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+
+  // 2-Tab Konsole (SQL & Python)
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [consoleTab, setConsoleTab] = useState<"sql" | "python">("sql");
+  const [sqlDraft, setSqlDraft] = useState("");
+  const [pythonDraft, setPythonDraft] = useState("");
+  const [consoleRunning, setConsoleRunning] = useState(false);
+  const [consoleError, setConsoleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(LS_THEME_KEY, theme);
+  }, [theme]);
+
+  const refreshHealth = () => {
+    api.health().then(setHealth).catch(() => null);
   };
 
-  const handleReset = () => {
-    setUpload(null);
-    setHistory([]);
-    setError(null);
-  };
+  useEffect(() => {
+    refreshHealth();
+    api
+      .listSessions()
+      .then((list) => {
+        setSessions(list);
+        const lastId = localStorage.getItem(LS_SESSION_KEY);
+        if (lastId && list.some((s) => s.session_id === lastId)) {
+          api
+            .getSession(lastId)
+            .then(setActiveSession)
+            .catch(() => localStorage.removeItem(LS_SESSION_KEY));
+        }
+      })
+      .catch(() => null);
+  }, []);
 
-  const handleQuestion = async (question: string) => {
-    if (!upload) return;
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    if (activeSession?.messages.length || liveMessage) {
+      const frame = requestAnimationFrame(() => lastAnswer.current?.scrollIntoView({ block: "start" }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [activeSession?.session_id, activeSession?.messages.length, liveMessage?.id]);
+
+  useEffect(() => {
+    if (!activeSession?.messages.length) window.scrollTo(0, 0);
+    setSqlDraft("");
+    setPythonDraft("");
+    setConsoleOpen(false);
+    setReportOpen(false);
+    setPreviewTableName(null);
+    if (window.innerWidth < 1024) setSidebarOpen(false);
+  }, [activeSession?.session_id]);
+
+  const refreshSessions = async () => {
     try {
-      const result = await api.query(upload.session_id, question);
-      setHistory((prev) => [{ question, result }, ...prev]);
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || "Anfrage fehlgeschlagen.");
-    } finally {
-      setLoading(false);
+      const list = await api.listSessions();
+      setSessions(list);
+    } catch {
+      // ignore
     }
   };
 
-  return (
-    <div style={{ minHeight: "100vh", background: "var(--bg)", display: "flex", flexDirection: "column" }}>
+  const handleSessionReady = (session: SessionDetail) => {
+    setActiveSession(session);
+    localStorage.setItem(LS_SESSION_KEY, session.session_id);
+    setGlobalError(null);
+    refreshSessions();
+  };
 
-      {/* ── Header ── */}
-      <header style={{
-        borderBottom: "1px solid var(--border)",
-        background: "rgba(255,255,255,0.90)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
-        padding: "0 48px",
-        height: 52,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        position: "sticky",
-        top: 0,
-        zIndex: 50,
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {/* Logo mark */}
-          <div style={{
-            width: 26, height: 26,
-            background: "var(--text-primary)",
-            borderRadius: 7,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            flexShrink: 0,
-          }}>
-            <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
-              <rect x="1" y="1" width="4.5" height="4.5" rx="1" fill="white" fillOpacity="0.9"/>
-              <rect x="7.5" y="1" width="4.5" height="4.5" rx="1" fill="white" fillOpacity="0.45"/>
-              <rect x="1" y="7.5" width="4.5" height="4.5" rx="1" fill="white" fillOpacity="0.45"/>
-              <rect x="7.5" y="7.5" width="4.5" height="4.5" rx="1" fill="white" fillOpacity="0.9"/>
-            </svg>
-          </div>
-          <span style={{
-            fontFamily: "var(--font-sans)",
-            fontWeight: 600,
-            fontSize: 15,
-            color: "var(--text-primary)",
-            letterSpacing: "-0.02em",
-          }}>
-            DataChat
-          </span>
+  const handleSelectSession = async (sessionId: string) => {
+    if (streaming) abortRef.current?.abort();
+    setGlobalError(null);
+    try {
+      const detail = await api.getSession(sessionId);
+      setActiveSession(detail);
+      localStorage.setItem(LS_SESSION_KEY, detail.session_id);
+    } catch (e: unknown) {
+      setGlobalError(e instanceof Error ? e.message : "Session konnte nicht geladen werden.");
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    if (!window.confirm("Diese Analyse mit allen Tabellen und Antworten löschen?")) return;
+    try {
+      await api.deleteSession(sessionId);
+      if (activeSession?.session_id === sessionId) {
+        setActiveSession(null);
+        localStorage.removeItem(LS_SESSION_KEY);
+      }
+      refreshSessions();
+    } catch (e: unknown) {
+      setGlobalError(e instanceof Error ? e.message : "Session konnte nicht gelöscht werden.");
+    }
+  };
+
+  const handleGoHome = () => {
+    if (streaming) abortRef.current?.abort();
+    setActiveSession(null);
+    localStorage.removeItem(LS_SESSION_KEY);
+    setGlobalError(null);
+  };
+
+  const handleAddFiles = async (files: File[]) => {
+    if (!activeSession) return;
+    const updated = await api.addFilesToSession(activeSession.session_id, files);
+    setActiveSession(prev => prev?.session_id === updated.session_id ? updated : prev);
+    refreshSessions();
+  };
+
+  const handleSaveSemanticContext = async (context: string) => {
+    if (!activeSession) return;
+    const updated = await api.updateContext(activeSession.session_id, { semantic_context: context });
+    setActiveSession((prev) =>
+      prev?.session_id === activeSession.session_id ? { ...prev, semantic_context: updated.semantic_context } : prev
+    );
+  };
+
+  const handleTryExample = async (example: ExampleAnalysis) => {
+    setGlobalError(null);
+    // Erstelle Demo-Session und führe die konkrete Beispiel-Analyse direkt live in DuckDB/Python aus!
+    const demo = await api.createDemo();
+    const resMsg =
+      example.engine === "python"
+        ? await api.runPython(demo.session_id, example.code, {
+            save_to_history: true,
+            label: example.question,
+          })
+        : await api.runSql(demo.session_id, example.code, {
+            save_to_history: true,
+            label: example.question,
+          });
+
+    if (!resMsg.success) throw new Error(resMsg.error || "Die Beispielrechnung ist fehlgeschlagen.");
+    const enriched: ChatMessage = {
+      ...resMsg,
+      answer: example.insight,
+    };
+    const updatedSession: SessionDetail = {
+      ...demo,
+      messages: [enriched],
+    };
+    setActiveSession(updatedSession);
+    localStorage.setItem(LS_SESSION_KEY, demo.session_id);
+    refreshSessions();
+  };
+
+  const handleAsk = async (question: string) => {
+    if (!activeSession || streaming) return;
+    setGlobalError(null);
+    setFailedQuestion(null);
+    setStreaming(true);
+    setStreamingStatus("Bereite Auswertung vor…");
+
+    const draftMsg: ChatMessage = {
+      id: `live-${Date.now()}`,
+      created_at: new Date().toISOString(),
+      question,
+      mode,
+      model:
+        mode === "deep"
+          ? health?.models.deep || "gemini-4-hydrogen"
+          : health?.models.fast || "gemini-3.8-flash",
+      success: true,
+      error: null,
+      warning: null,
+      sql: "",
+      python_code: null,
+      answer: "",
+      chart: emptyChart(),
+      table: { columns: [], rows: [] },
+      artifacts: [],
+      total_rows: 0,
+      truncated: false,
+      duration_ms: 0,
+      steps: [],
+      followups: [],
+      pinned: false,
+    };
+    setLiveMessage(draftMsg);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      await api.queryStream(
+        activeSession.session_id,
+        question,
+        mode,
+        (event) => {
+          if (controller.signal.aborted) return;
+          if (event.type === "status") {
+            setStreamingStatus(event.detail);
+            if (event.step === "review") setLiveMessage(prev => prev ? { ...prev, answer: "", revision: event.values ?? [], revision_draft: prev.answer } : prev);
+            if (event.step === "rewrite") setLiveMessage(prev => prev ? { ...prev, answer: "" } : prev);
+          } else if (event.type === "tool_step") {
+            const { type: _t, ...step } = event;
+            setLiveMessage((prev) => (prev ? { ...prev, steps: [...prev.steps, step] } : prev));
+          } else if (event.type === "result_data") {
+            const { type: _t, ...art } = event;
+            setLiveMessage((prev) => {
+              if (!prev) return prev;
+              const nextArts = [...(prev.artifacts || []), art].slice(-4);
+              return {
+                ...prev,
+                sql: art.sql,
+                python_code: art.python_code,
+                duration_ms: art.duration_ms,
+                total_rows: art.total_rows,
+                truncated: art.truncated,
+                warning: art.warning,
+                chart: art.chart,
+                table: art.table,
+                artifacts: nextArts,
+              };
+            });
+          } else if (event.type === "answer_delta") {
+            setStreamingStatus("Formuliere Antwort…");
+            setLiveMessage((prev) => (prev ? { ...prev, answer: prev.answer + event.text } : prev));
+          } else if (event.type === "done") {
+            setActiveSession((prev) =>
+              prev?.session_id === activeSession.session_id ? { ...prev, messages: [...prev.messages, event.message] } : prev
+            );
+            setLiveMessage(null);
+            setStreamingStatus(null);
+            refreshSessions();
+          } else if (event.type === "error") {
+            setGlobalError(event.error);
+            setFailedQuestion({id: activeSession.session_id, question});
+            setLiveMessage(null);
+            setStreamingStatus(null);
+          }
+        },
+        controller.signal
+      );
+    } catch (e: unknown) {
+      if (controller.signal.aborted) return;
+      if ((e as { name?: string })?.name !== "AbortError") {
+        setFailedQuestion({id: activeSession.session_id, question});
+        setGlobalError(e instanceof Error ? e.message : "Anfrage fehlgeschlagen.");
+      }
+      setLiveMessage(null);
+      setStreamingStatus(null);
+    } finally {
+      if (abortRef.current === controller) {
+        setStreaming(false);
+        setLiveMessage(null);
+        setStreamingStatus(null);
+        abortRef.current = null;
+      }
+    }
+  };
+
+  const handleStopStream = () => {
+    abortRef.current?.abort();
+    setStreaming(false);
+    setStreamingStatus(null);
+    setLiveMessage(null);
+  };
+
+  const handleRerunSqlOnMessage = async (_messageId: string, newSql: string) => {
+    if (!activeSession) return;
+    // Eine geänderte Abfrage darf nie mit der alten Interpretation im Bericht landen.
+    const updated = await api.runSql(activeSession.session_id, newSql, {
+      save_to_history: true, label: "Angepasste Abfrage",
+    });
+    if (!updated.success) throw new Error(updated.error || "SQL-Fehler");
+    setActiveSession(prev => prev?.session_id === activeSession.session_id
+      ? { ...prev, messages: [...prev.messages, updated] } : prev);
+    refreshSessions();
+  };
+
+  const handleTogglePin = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      const res = await api.togglePinMessage(activeSession.session_id, messageId);
+      setActiveSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === messageId ? { ...m, pinned: res.pinned } : m
+              ),
+            }
+          : prev
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    if (!activeSession) return;
+    try {
+      await api.deleteMessage(activeSession.session_id, messageId);
+      setActiveSession((prev) =>
+        prev ? { ...prev, messages: prev.messages.filter((m) => m.id !== messageId) } : prev
+      );
+      refreshSessions();
+    } catch {
+      // ignore
+    }
+  };
+
+  const openConsole = (tab: "sql" | "python" = "sql", prefill?: string) => {
+    setConsoleTab(tab);
+    if (tab === "sql") {
+      if (prefill) setSqlDraft(prefill);
+      else if (!sqlDraft && activeSession?.table_names.length) {
+        setSqlDraft(`SELECT *\nFROM "${activeSession.table_names[0]}"\nLIMIT 25`);
+      }
+    } else if (!pythonDraft && activeSession?.table_names.length) {
+      const t0 = activeSession.table_names[0];
+      setPythonDraft(
+        `df = query('SELECT * FROM "${t0}"')\n` +
+          `# Beispiel: Statistik-Überblick\n` +
+          `result_df = df.describe(include='number').round(2)`
+      );
+    }
+    setConsoleError(null);
+    setConsoleOpen(true);
+  };
+
+  const handleRunConsole = async () => {
+    if (!activeSession) return;
+    const code = consoleTab === "sql" ? sqlDraft : pythonDraft;
+    if (!code.trim()) return;
+    setConsoleRunning(true);
+    setConsoleError(null);
+    try {
+      const msg =
+        consoleTab === "sql"
+          ? await api.runSql(activeSession.session_id, code, {
+              save_to_history: true,
+              label: "SQL-Konsole",
+            })
+          : await api.runPython(activeSession.session_id, code, {
+              save_to_history: true,
+              label: "Python-Sandbox",
+            });
+      if (!msg.success) {
+        setConsoleError(msg.error || "Ausführungsfehler");
+        return;
+      }
+      setActiveSession((prev) => (prev?.session_id === activeSession.session_id ? { ...prev, messages: [...prev.messages, msg] } : prev));
+      setConsoleOpen(false);
+      refreshSessions();
+    } catch (e: unknown) {
+      setConsoleError(e instanceof Error ? e.message : "Ausführung fehlgeschlagen.");
+    } finally {
+      setConsoleRunning(false);
+    }
+  };
+
+  const handleSettingsSaved = (_s: LlmSettings) => {
+    refreshHealth();
+  };
+
+  const apiKeyMissing = !health?.api_key_configured;
+  const pinnedMessages = activeSession?.messages.filter((m) => m.pinned) ?? [];
+
+  return (
+    <div className="min-h-screen flex flex-col" style={{ background: "var(--bg)" }}>
+      {/* ── Top Header ── */}
+      <header className={activeSession ? "topbar" : "topbar landing-bar"}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {activeSession && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Seitenleiste umschalten"
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleGoHome}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <span className="brand-icon"><ChartNoAxesColumn size={23} strokeWidth={3} /></span>
+            <span className="font-bold text-[19px] tracking-tight">
+              DataChat
+            </span>
+          </button>
+
+          {activeSession && (
+            <div
+              className="hidden sm:flex items-center gap-2 ml-2 pl-3 border-l min-w-0"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <span className="text-xs font-semibold truncate max-w-[200px]" style={{ color: "var(--text-primary)" }}>
+                {activeSession.title}
+              </span>
+
+            </div>
+          )}
         </div>
 
-        {upload && (
-          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            {/* Live indicator */}
-            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-              <div style={{
-                width: 7, height: 7, borderRadius: "50%",
-                background: "var(--green)",
-                animation: "pulse-ring 2.5s ease-in-out infinite",
-              }}/>
-              <span style={{
-                fontSize: 12.5,
-                color: "var(--text-secondary)",
-                fontFamily: "var(--font-mono)",
-                fontWeight: 400,
-              }}>
-                {upload.table_count} {upload.table_count === 1 ? "Tabelle" : "Tabellen"}
-                {" · "}
-                {upload.row_count.toLocaleString("de-DE")} Zeilen
-              </span>
-            </div>
-
-            <button
-              onClick={handleReset}
-              style={{
-                fontSize: 12.5,
-                color: "var(--text-secondary)",
-                background: "var(--bg-subtle)",
-                border: "1px solid var(--border)",
-                borderRadius: 999,
-                padding: "5px 14px",
-                cursor: "pointer",
-                fontFamily: "var(--font-sans)",
-                fontWeight: 500,
-                transition: "all 0.15s ease",
-                letterSpacing: "-0.01em",
-              }}
-              onMouseEnter={e => {
-                const el = e.currentTarget;
-                el.style.background = "var(--bg-hover)";
-                el.style.borderColor = "var(--border-strong)";
-                el.style.color = "var(--text-primary)";
-              }}
-              onMouseLeave={e => {
-                const el = e.currentTarget;
-                el.style.background = "var(--bg-subtle)";
-                el.style.borderColor = "var(--border)";
-                el.style.color = "var(--text-secondary)";
-              }}
-            >
-              Neue Datei
-            </button>
-          </div>
-        )}
-      </header>
-
-      {/* ── Main ── */}
-      <main style={{
-        flex: 1,
-        maxWidth: upload ? 780 : "100%",
-        width: "100%",
-        margin: "0 auto",
-        padding: upload ? "0 40px 140px" : 0,
-        position: "relative",
-      }}>
-        {!upload ? (
-          /* ── Landing ── */
-          <div style={{ position: "relative", overflow: "hidden" }}>
-            {/* Background dot grid + radial glow */}
-            <div className="landing-bg" />
-
-            <div style={{ position: "relative", zIndex: 1 }}>
-
-              {/* ── Hero section ── */}
-              <div style={{
-                maxWidth: 780,
-                margin: "0 auto",
-                padding: "0 48px",
-                paddingTop: "min(10vh, 88px)",
-                paddingBottom: 56,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                textAlign: "center",
-              }}>
-
-                {/* Headline */}
-                <h1 style={{
-                  fontFamily: "var(--font-sans)",
-                  fontSize: "clamp(44px, 7vw, 72px)",
-                  fontWeight: 800,
-                  letterSpacing: "-0.05em",
-                  lineHeight: 1.05,
-                  color: "var(--text-primary)",
-                  marginBottom: 22,
-                  textAlign: "center",
-                }}>
-                  {[
-                    { text: "Datei",      delay: 0.1,  dim: false },
-                    { text: "hochladen.", delay: 0.18, dim: true  },
-                    { text: " ",          delay: 0,    dim: false },
-                    { text: "Fragen",     delay: 0.28, dim: false },
-                    { text: "stellen.",   delay: 0.36, dim: true  },
-                    { text: " ",          delay: 0,    dim: false },
-                    { text: "Antworten", delay: 0.46, dim: false },
-                    { text: "erhalten.", delay: 0.54, dim: true  },
-                  ].map((w, i) =>
-                    w.text === " " ? <br key={i}/> : (
-                      <span
-                        key={i}
-                        className="word-animate"
-                        style={{
-                          display: "inline-block",
-                          animationDelay: `${w.delay}s`,
-                          color: w.dim ? "var(--text-tertiary)" : "var(--text-primary)",
-                          marginRight: w.text.endsWith(".") ? "0.3em" : "0.22em",
-                        }}
-                      >
-                        {w.text}
-                      </span>
-                    )
-                  )}
-                </h1>
-
-                <p
-                  className="word-animate"
-                  style={{
-                    color: "var(--text-secondary)",
-                    fontSize: 15.5,
-                    lineHeight: 1.6,
-                    fontWeight: 400,
-                    maxWidth: 400,
-                    animationDelay: "0.55s",
-                    marginBottom: 36,
-                    letterSpacing: "-0.01em",
-                  }}
-                >
-                  Stelle Fragen in natürlicher Sprache. DataChat schreibt
-                  das SQL, führt es aus und erklärt die Ergebnisse in
-                  Klartext, Tabellen und Charts.
-                </p>
-
-                {/* ── Capability marquee ── */}
-                <div
-                  className="word-animate"
-                  style={{
-                    animationDelay: "0.72s",
-                    marginBottom: 44,
-                    width: "100%",
-                    overflow: "hidden",
-                    maskImage: "linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%)",
-                    WebkitMaskImage: "linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%)",
-                  }}
-                >
-                  <div style={{
-                    display: "flex",
-                    gap: 8,
-                    animation: "marquee 28s linear infinite",
-                    width: "max-content",
-                  }}>
-                    {/* Two identical sets for seamless loop */}
-                    {[...CAPABILITIES, ...CAPABILITIES].map((cap, i) => (
-                      <span
-                        key={i}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          padding: "6px 14px",
-                          borderRadius: 999,
-                          border: "1px solid var(--border)",
-                          background: "var(--bg)",
-                          fontSize: 13,
-                          fontFamily: "var(--font-sans)",
-                          fontWeight: 500,
-                          color: "var(--text-secondary)",
-                          letterSpacing: "-0.01em",
-                          whiteSpace: "nowrap",
-                          flexShrink: 0,
-                          boxShadow: "var(--shadow-sm)",
-                        }}
-                      >
-                        {cap.label}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Upload zone */}
-                <div
-                  className="word-animate"
-                  style={{ animationDelay: "0.85s", width: "100%", display: "flex", justifyContent: "center" }}
-                >
-                  <UploadZone onUploaded={handleUploaded} />
-                </div>
-
-                {/* Format pills */}
-                <div
-                  className="word-animate"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    flexWrap: "wrap",
-                    justifyContent: "center",
-                    marginTop: 18,
-                    animationDelay: "0.95s",
-                  }}
-                >
-                  {[".csv", ".xlsx", ".xls", ".db", ".sqlite", ".sql"].map(ext => (
-                    <span key={ext} className="pill" style={{ fontSize: 11 }}>{ext}</span>
-                  ))}
-                  <span style={{ fontSize: 12, color: "var(--text-tertiary)", marginLeft: 2 }}>max. 20 MB</span>
-                </div>
-              </div>
-
-              {/* ── Divider ── */}
-              <div style={{
-                maxWidth: 780,
-                margin: "0 auto",
-                padding: "0 48px",
-              }}>
-                <div style={{
-                  borderTop: "1px solid var(--border)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 12,
-                  paddingTop: 0,
-                  position: "relative",
-                }}>
-                  <span style={{
-                    position: "absolute",
-                    top: -10,
-                    background: "var(--bg)",
-                    padding: "0 14px",
-                    fontSize: 11.5,
-                    color: "var(--text-tertiary)",
-                    fontFamily: "var(--font-mono)",
-                    letterSpacing: "0.06em",
-                    textTransform: "uppercase",
-                  }}>
-                    So funktioniert's
-                  </span>
-                </div>
-              </div>
-
-              {/* ── Demo conversation ── */}
-              <div style={{
-                maxWidth: 780,
-                margin: "0 auto",
-                padding: "52px 48px 80px",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 0,
-              }}>
-                <DemoConversation />
-              </div>
-
-            </div>
-          </div>
-        ) : (
-          /* ── Chat view ── */
-          <>
-            <div style={{ paddingTop: 28 }} className="anim-fade-up">
-              <SchemaInfo upload={upload} />
-            </div>
-
-            {history.length === 0 && !loading && (
-              <div
-                className="anim-fade-in"
-                style={{
-                  marginTop: 72,
-                  textAlign: "center",
-                }}
-              >
-                <div style={{
-                  width: 44, height: 44,
-                  background: "var(--bg-subtle)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 12,
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  margin: "0 auto 16px",
-                  animation: "float 3s ease-in-out infinite",
-                }}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                  </svg>
-                </div>
-                <p style={{
-                  fontSize: 13.5,
-                  color: "var(--text-tertiary)",
-                  fontFamily: "var(--font-sans)",
-                  fontWeight: 400,
-                }}>
-                  Stelle deine erste Frage
-                </p>
-              </div>
-            )}
-
-            {/* Loading skeleton */}
-            {loading && (
-              <div className="anim-fade-in" style={{ marginTop: 16 }}>
-                <div style={{
-                  background: "var(--surface)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 16,
-                  padding: "20px 24px",
-                  boxShadow: "var(--shadow-sm)",
-                }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-                    <div style={{
-                      width: 20, height: 20, borderRadius: "50%",
-                      border: "2px solid var(--border)",
-                      borderTop: "2px solid var(--accent-blue)",
-                      animation: "spin 0.75s linear infinite",
-                      flexShrink: 0,
-                    }}/>
-                    <span style={{
-                      fontSize: 13,
-                      color: "var(--text-secondary)",
-                      fontFamily: "var(--font-mono)",
-                    }}>
-                      Analysiere…
-                    </span>
-                  </div>
-                  <div className="shimmer" style={{ height: 14, borderRadius: 6, marginBottom: 10, width: "72%" }}/>
-                  <div className="shimmer" style={{ height: 14, borderRadius: 6, marginBottom: 10, width: "55%" }}/>
-                  <div className="shimmer" style={{ height: 14, borderRadius: 6, width: "85%" }}/>
-                </div>
-              </div>
-            )}
-
-            {/* History */}
-            {history.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
-                {history.map((entry, i) => (
-                  <div
-                    key={i}
-                    className="anim-fade-up"
-                    style={{ animationDelay: `${Math.min(i * 0.04, 0.16)}s` }}
-                  >
-                    <AnswerCard result={entry.result} question={entry.question} />
+        <div className="flex items-center gap-2">
+          {!activeSession && sessions.length > 0 && (
+            <details className="recent">
+              <summary><History size={17} /><span>Letzte Analysen</span></summary>
+              <div>
+                {sessions.map(s => (
+                  <div key={s.session_id} className="flex items-center p-2 rounded-xl hover:bg-[var(--bg-hover)]">
+                    <button className="min-w-0 flex-1 text-left" onClick={() => handleSelectSession(s.session_id)}>
+                      <strong className="block truncate">{s.title}</strong>
+                      <span className="text-xs text-[var(--text-secondary)]">{s.row_count.toLocaleString("de-DE")} Zeilen</span>
+                    </button>
+                    <button className="p-2" aria-label={s.title + " löschen"} onClick={() => handleDeleteSession(s.session_id)}>
+                      <Trash2 size={16} />
+                    </button>
                   </div>
                 ))}
               </div>
-            )}
-          </>
-        )}
-      </main>
+            </details>
+          )}
+          {activeSession && pinnedMessages.length > 0 && (
+            <button
+              type="button"
+              aria-label="Bericht öffnen"
+              onClick={() => setReportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium hover:border-[var(--accent)]"
+              style={{
+                borderColor: "var(--accent-border)",
+                background: "var(--accent-dim)",
+                color: "var(--accent)",
+              }}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Bericht</span> ({pinnedMessages.length})
+            </button>
+          )}
 
-      {/* ── Sticky input ── */}
-      {upload && (
-        <div style={{
-          position: "fixed",
-          bottom: 0, left: 0, right: 0,
-          zIndex: 40,
-          background: "linear-gradient(to top, rgba(255,255,255,1) 50%, rgba(255,255,255,0))",
-          padding: "28px 40px 24px",
-        }}>
-          <div style={{ maxWidth: 780, margin: "0 auto" }}>
-            {error && (
-              <div
-                className="anim-slide-down"
-                style={{
-                  marginBottom: 10,
-                  padding: "9px 14px",
-                  background: "var(--red-bg)",
-                  border: "1px solid rgba(208,58,47,0.18)",
-                  borderRadius: 10,
-                  fontSize: 13,
-                  color: "var(--red)",
-                  fontFamily: "var(--font-sans)",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 7,
+          {/* 1-Klick Komplett-Analyse */}
+          {activeSession && (!apiKeyMissing || demo) && (
+            <button
+              type="button"
+              disabled={streaming}
+              onClick={() => handleAsk(AUTO_ANALYSIS_PROMPT)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium hover:border-[var(--accent)] disabled:opacity-45"
+              style={{
+                borderColor: "var(--border)",
+                background: "var(--surface)",
+                color: "var(--text-primary)",
+              }}
+              title="Alle Tabellen auswerten" aria-label="Alle Tabellen auswerten"
+            >
+              <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+              <span className="hidden sm:inline">Alles auswerten</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Einstellungen öffnen"
+            title="Einstellungen"
+            className="p-2 rounded-lg border transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: "var(--border)",
+              background: "var(--surface)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            aria-label="Farbschema wechseln"
+            className="p-2 rounded-lg border transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: "var(--border)",
+              background: "var(--surface)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* ── Main Content ── */}
+      {!activeSession ? (
+        <main className="flex-1">
+          <section className="landing">
+            <div className="landscape" aria-hidden="true">
+              <svg viewBox="0 0 1440 260" preserveAspectRatio="none">
+                <path d="M0 94 Q145 165 260 155 T550 188 T940 140 T1240 101 T1440 15 V270 H0Z" />
+                <path d="M0 177 Q156 80 375 180 T770 184 T1100 168 T1440 90 V270 H0Z" />
+                <path d="M0 135 C170 215 295 130 486 185 S760 250 970 173 S1190 205 1440 53 V270 H0Z" />
+              </svg>
+            </div>
+            <UploadZone onSessionReady={handleSessionReady} maxUploadMb={health?.max_upload_mb ?? 100} />
+            <button type="button" className="see-examples" onClick={() => {
+              setShowExamples(true);
+              examplesRef.current?.scrollIntoView();
+            }}>Beispiele ansehen <ChevronDown size={16} /></button>
+            {globalError && <p role="alert" className="text-[var(--red)]">{globalError}</p>}
+          </section>
+
+          {/* Vollflächiger Beispiele-Bereich darunter */}
+          <div
+            ref={examplesRef}
+            className="w-full min-h-[92vh] scroll-mt-14 flex items-center py-14 sm:py-16 px-4 sm:px-8 border-t"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <Suspense fallback={<div className="w-full max-w-6xl mx-auto h-[540px] shimmer rounded-[28px]" />}>
+              {showExamples && <ExamplesShowcase onTryExample={handleTryExample} />}
+            </Suspense>
+          </div>
+        </main>
+      ) : (
+        /* ── Workspace View ── */
+        <div className="flex-1 flex min-h-0">
+          {sidebarOpen && (
+            <>
+            <button aria-label="Menü schließen" className="fixed inset-0 top-[60px] bg-black/25 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />
+            <Sidebar key={activeSession.session_id}
+              sessions={sessions}
+              activeSession={activeSession}
+              onSelectSession={id => { if (window.innerWidth < 1024) setSidebarOpen(false); handleSelectSession(id); }}
+              onNewSession={handleGoHome}
+              onDeleteSession={handleDeleteSession}
+              onAddFiles={handleAddFiles}
+              onPreviewTable={(tbl) => setPreviewTableName(tbl)}
+              onSaveSemanticContext={handleSaveSemanticContext}
+            />
+            </>
+          )}
+
+          <div className="flex-1 flex flex-col min-w-0 relative">
+            <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 pt-7 sm:pt-10 pb-44 space-y-5">
+              <Overview
+                key={activeSession.session_id}
+                session={activeSession}
+                onPreview={setPreviewTableName}
+                onUpdate={updated => setActiveSession(prev => prev?.session_id === updated.session_id ? updated : prev)}
+                onResult={message => {
+                  setActiveSession(prev => prev?.session_id === activeSession.session_id
+                    ? { ...prev, messages: [...prev.messages, message] } : prev);
+                  refreshSessions();
                 }}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                  <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-                </svg>
-                {error}
+                onAsk={apiKeyMissing && !demo ? undefined : handleAsk}
+                busy={streaming}
+                compact={!!(activeSession.messages.length || liveMessage)}
+              />
+
+              {/* Persistierter Chat-Verlauf, jede Frage mit Antwort als eigener Block */}
+              <div className="chat-thread">
+              {activeSession.messages.map((msg, index) => (
+                <div key={msg.id} className="scroll-mt-20" ref={!liveMessage && index === activeSession.messages.length - 1 ? lastAnswer : null}>
+                <AnswerCard
+                  sessionId={activeSession.session_id}
+                  message={msg}
+                  onFollowupClick={!apiKeyMissing || demo ? handleAsk : undefined}
+                  onRerunSql={handleRerunSqlOnMessage}
+                  onTogglePin={handleTogglePin}
+                  onDelete={handleDeleteMessage}
+                  onRegenerate={!apiKeyMissing ? handleAsk : undefined}
+                />
+                </div>
+              ))}
+
+              {/* Laufende Streaming-Karte */}
+              {liveMessage && (
+                <div className="scroll-mt-20" ref={lastAnswer}>
+                <AnswerCard
+                  key={liveMessage.id}
+                  sessionId={activeSession.session_id}
+                  message={liveMessage}
+                  streamingStatus={streamingStatus}
+                />
+                </div>
+              )}
               </div>
-            )}
-            <ChatInput onSubmit={handleQuestion} loading={loading} />
+            </main>
+
+            {/* Sticky Chat-Input unten */}
+            <div
+              className={`composer ${sidebarOpen ? "with-sidebar" : ""}`}
+            >
+              <div className="max-w-[960px] mx-auto pointer-events-auto">
+                {globalError && (
+                  <div
+                    className="mb-2.5 px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 anim-fade-in"
+                    style={{
+                      background: "var(--red-bg)",
+                      borderColor: "rgba(220,38,38,0.25)",
+                      color: "var(--red)",
+                    }}
+                  >
+                    <span role="alert" className="flex-1">{globalError}</span>
+                    {failedQuestion?.id === activeSession.session_id && <button className="retry-query" type="button"
+                      onClick={() => handleAsk(failedQuestion.question)}>Erneut versuchen</button>}
+                    <button type="button" aria-label="Meldung schließen" onClick={() => setGlobalError(null)}>
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {apiKeyMissing ? (
+                  <div className="connect-chat">
+                    <Sparkles size={18} /><span>Eigene Fragen stellen</span>
+                    <button className="dc-primary-btn" onClick={() => setSettingsOpen(true)}>KI verbinden</button>
+                    <button title="SQL und Python" onClick={() => openConsole()}><Terminal size={15} />Konsole</button>
+                  </div>
+                ) : <ChatInput key={activeSession.session_id}
+                  onSubmit={handleAsk}
+                  onStop={handleStopStream}
+                  onOpenSqlConsole={() => openConsole("sql")}
+                  loading={streaming}
+                  mode={mode}
+                  onModeChange={setMode}
+                  disabled={apiKeyMissing}
+                />}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Tabellen-Vorschau Modal ── */}
+      {activeSession && previewTableName && (
+        <TablePreviewModal
+          sessionId={activeSession.session_id}
+          tableName={previewTableName}
+          onClose={() => setPreviewTableName(null)}
+          onOpenInSql={(sql) => openConsole("sql", sql)}
+        />
+      )}
+
+      {/* ── Einstellungen Modal (Multi-Provider) ── */}
+      {settingsOpen && (
+        <SettingsModal onClose={() => setSettingsOpen(false)} onSaved={handleSettingsSaved} />
+      )}
+
+      {/* ── Berichts-Pinboard Modal ── */}
+      {activeSession && reportOpen && (
+        <Suspense fallback={null}>
+          <ReportModal
+            session={activeSession}
+            pinnedMessages={pinnedMessages}
+            onClose={() => setReportOpen(false)}
+            onUnpin={handleTogglePin}
+          />
+        </Suspense>
+      )}
+
+      {/* ── 2-Tab Konsole Modal (DuckDB SQL & Python Sandbox) ── */}
+      {activeSession && consoleOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 anim-fade-in"
+          onClick={() => setConsoleOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[92dvh] rounded-2xl border overflow-y-auto"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-lg)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-5 py-3 border-b flex items-center justify-between gap-2"
+              style={{ borderColor: "var(--border)", background: "var(--bg-subtle)" }}
+            >
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg border"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConsoleTab("sql");
+                    setConsoleError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium"
+                  style={{
+                    background: consoleTab === "sql" ? "var(--bg-hover)" : "transparent",
+                    color: consoleTab === "sql" ? "var(--text-primary)" : "var(--text-tertiary)",
+                  }}
+                >
+                  <Terminal className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                  DuckDB SQL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    openConsole("python");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium"
+                  style={{
+                    background: consoleTab === "python" ? "var(--bg-hover)" : "transparent",
+                    color: consoleTab === "python" ? "var(--text-primary)" : "var(--text-tertiary)",
+                  }}
+                >
+                  <FlaskConical className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                  Python Sandbox
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConsoleOpen(false)}
+                className="p-1 rounded-lg hover:bg-[var(--bg-hover)]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {activeSession.table_names.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      if (consoleTab === "sql") {
+                        setSqlDraft(`SELECT *\nFROM "${t}"\nLIMIT 25`);
+                      } else {
+                        setPythonDraft(
+                          `df = query('SELECT * FROM "${t}"')\nresult_df = df.describe(include='number').round(2)`
+                        );
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded-md border text-[11px] font-mono hover:border-[var(--accent)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                value={consoleTab === "sql" ? sqlDraft : pythonDraft}
+                onChange={(e) =>
+                  consoleTab === "sql" ? setSqlDraft(e.target.value) : setPythonDraft(e.target.value)
+                }
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    handleRunConsole();
+                  }
+                }}
+                rows={8}
+                spellCheck={false}
+                placeholder={
+                  consoleTab === "sql"
+                    ? 'SELECT ... FROM "..."'
+                    : "df = query('SELECT ...')\nresult_df = ..."
+                }
+                className="w-full p-3.5 rounded-xl border font-mono text-xs leading-relaxed outline-none resize-y"
+                style={{
+                  background: "var(--bg-subtle)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+
+              {consoleError && (
+                <p
+                  className="px-3 py-2 rounded-lg text-xs font-mono"
+                  style={{ background: "var(--red-bg)", color: "var(--red)" }}
+                >
+                  {consoleError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono" style={{ color: "var(--text-tertiary)" }}>
+                  {consoleTab === "sql"
+                    ? "Strg+Enter · Read-Only DuckDB SELECT"
+                    : "Strg+Enter · Verfügbar: query(sql), pd, np, stats · Ergebnis in result_df"}
+                </span>
+                <button
+                  type="button"
+                  disabled={consoleRunning || !(consoleTab === "sql" ? sqlDraft : pythonDraft).trim()}
+                  onClick={handleRunConsole}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-white disabled:opacity-50"
+                  style={{ background: "var(--accent)" }}
+                >
+                  {consoleRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                  Ausführen & anzeigen
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

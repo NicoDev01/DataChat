@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 *.so
 *.egg-info/
+.pytest_cache/
 dist/
 build/
 *.egg
@@ -12,6 +13,7 @@ venv/
 env/
 pip-log.txt
 pip-delete-this-directory.txt
+backend/data/
 
 # Environment variables
 .env

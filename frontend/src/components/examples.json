@@ -1,0 +1,355 @@
+[
+  {
+    "id": "channel-share-pie",
+    "shortTitle": "Verkaufskanäle",
+    "chartLabel": "Kreisdiagramm",
+    "engine": "sql",
+    "question": "Wie verteilt sich der Umsatz auf die Verkaufskanäle?",
+    "insight": "Der Direktvertrieb an Unternehmen bringt knapp mehr als die Hälfte des Umsatzes.",
+    "kpiLabel": "Stärkster Kanal",
+    "kpiValue": "51,2 %",
+    "kpiNote": "B2B-Direkt · 419.304 € von 819.346 €",
+    "chartTitle": "Umsatzanteile nach Verkaufskanal",
+    "code": "SELECT b.vertriebskanal AS kanal,\n       ROUND(SUM(bp.menge * bp.einzelpreis * (1 - bp.rabatt_anteil)), 0) AS umsatz\nFROM bestellungen b\nJOIN bestellpositionen bp ON bp.bestellung_id = b.id\nWHERE b.status = 'abgeschlossen'\nGROUP BY b.vertriebskanal\nORDER BY umsatz DESC",
+    "chart": {
+      "type": "pie",
+      "x_key": "kanal",
+      "y_keys": [
+        "umsatz"
+      ],
+      "units": {
+        "umsatz": "currency"
+      },
+      "data": [
+        {
+          "kanal": "B2B-Direkt",
+          "umsatz": 419304.0
+        },
+        {
+          "kanal": "Marktplatz",
+          "umsatz": 229529.0
+        },
+        {
+          "kanal": "Webshop",
+          "umsatz": 170513.0
+        }
+      ]
+    }
+  },
+  {
+    "id": "order-completion-gauge",
+    "shortTitle": "Abschlussquote",
+    "chartLabel": "Fortschritt",
+    "engine": "sql",
+    "question": "Wie hoch ist die Abschlussquote aller Bestellungen?",
+    "insight": "Von 420 Bestellungen wurden 351 abgeschlossen, 48 zurückgeschickt und 21 storniert.",
+    "kpiLabel": "Abgeschlossene Bestellungen",
+    "kpiValue": "83,6 %",
+    "kpiNote": "351 von 420 Bestellungen erfolgreich",
+    "chartTitle": "Status aller Bestellungen",
+    "code": "SELECT status,\n       COUNT(*) AS bestellungen\nFROM bestellungen\nGROUP BY status\nORDER BY bestellungen DESC",
+    "chart": {
+      "type": "gauge",
+      "x_key": "status",
+      "y_keys": [
+        "bestellungen"
+      ],
+      "units": {
+        "bestellungen": "number"
+      },
+      "data": [
+        {
+          "status": "abgeschlossen",
+          "bestellungen": 351
+        },
+        {
+          "status": "retourniert",
+          "bestellungen": 48
+        },
+        {
+          "status": "storniert",
+          "bestellungen": 21
+        }
+      ],
+      "gauge": {
+        "value": 83.6,
+        "label": "Abgeschlossen",
+        "segments": [
+          {
+            "name": "Abgeschlossen",
+            "value": 351
+          },
+          {
+            "name": "Retourniert",
+            "value": 48
+          },
+          {
+            "name": "Storniert",
+            "value": 21
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "combo-margin",
+    "shortTitle": "Umsatz & Marge",
+    "chartLabel": "Balken & Linie",
+    "engine": "sql",
+    "question": "Welche Produktgruppen bringen den meisten Umsatz und wo ist die Marge am höchsten?",
+    "insight": "Elektronik bringt mit 394.362 € den meisten Umsatz. Bei Software bleibt nach Einkaufskosten der größte Anteil übrig.",
+    "kpiLabel": "Höchste Marge",
+    "kpiValue": "88,1 %",
+    "kpiNote": "Software · Elektronik führt beim Umsatz",
+    "chartTitle": "Umsatz in € und Marge in %",
+    "code": "SELECT p.kategorie,\n       ROUND(SUM(bp.menge * bp.einzelpreis * (1 - bp.rabatt_anteil)), 2) AS umsatz,\n       ROUND(SUM(bp.menge * (bp.einzelpreis * (1 - bp.rabatt_anteil) - p.einkaufspreis)) * 100.0\n             / NULLIF(SUM(bp.menge * bp.einzelpreis * (1 - bp.rabatt_anteil)), 0), 1) AS marge_pct\nFROM bestellpositionen bp\nJOIN bestellungen b ON bp.bestellung_id = b.id\nJOIN produkte p ON bp.produkt_id = p.id\nWHERE b.status = 'abgeschlossen'\nGROUP BY p.kategorie\nORDER BY umsatz DESC",
+    "chart": {
+      "type": "combo",
+      "x_key": "kategorie",
+      "y_keys": [
+        "umsatz",
+        "marge_pct"
+      ],
+      "secondary_y_key": "marge_pct",
+      "units": {
+        "umsatz": "currency",
+        "marge_pct": "percent"
+      },
+      "data": [
+        {
+          "kategorie": "Elektronik",
+          "umsatz": 394362.0,
+          "marge_pct": 37.6
+        },
+        {
+          "kategorie": "Büro",
+          "umsatz": 160175.0,
+          "marge_pct": 54.4
+        },
+        {
+          "kategorie": "Speicher",
+          "umsatz": 86207.75,
+          "marge_pct": 45.6
+        },
+        {
+          "kategorie": "Audio",
+          "umsatz": 70516.5,
+          "marge_pct": 58.3
+        },
+        {
+          "kategorie": "Software",
+          "umsatz": 58470.2,
+          "marge_pct": 88.1
+        },
+        {
+          "kategorie": "Zubehör",
+          "umsatz": 49614.4,
+          "marge_pct": 60.5
+        }
+      ]
+    }
+  },
+  {
+    "id": "forecast-3m",
+    "shortTitle": "Prognose",
+    "chartLabel": "Verlauf",
+    "engine": "python",
+    "question": "Wie entwickelt sich der Umsatz in den nächsten drei Monaten?",
+    "insight": "Der Umsatz schwankt stark. Der lineare Trend schätzt für Dezember bis Februar rund 26.100 € pro Monat. Saisonale Effekte fehlen im Modell.",
+    "kpiLabel": "Geschätzter Monatsumsatz",
+    "kpiValue": "26.089 €",
+    "kpiNote": "Durchschnitt der drei Monate mit Sternchen",
+    "chartTitle": "Monatsumsatz und 3-Monats-Prognose",
+    "code": "df = query(\"\"\"\n  SELECT STRFTIME(DATE_TRUNC('month', b.bestelldatum), '%Y-%m') AS monat,\n         ROUND(SUM(bp.menge * bp.einzelpreis * (1 - bp.rabatt_anteil)), 2) AS ist_umsatz\n  FROM bestellpositionen bp\n  JOIN bestellungen b ON bp.bestellung_id = b.id\n  WHERE b.status = 'abgeschlossen'\n  GROUP BY monat ORDER BY monat\n\"\"\")\nx = np.arange(len(df))\nslope, intercept, _, _, _ = stats.linregress(x, df[\"ist_umsatz\"])\nfuture = pd.DataFrame({\n  \"monat\": [\"2026-12*\", \"2027-01*\", \"2027-02*\"],\n  \"ist_umsatz\": [None, None, None],\n  \"prognose\": [round(intercept + slope * (len(df) + i), 2) for i in range(3)],\n})\ndf[\"prognose\"] = [round(intercept + slope * i, 2) for i in x]\nresult_df = pd.concat([df.tail(8), future], ignore_index=True)",
+    "chart": {
+      "type": "line",
+      "x_key": "monat",
+      "y_keys": [
+        "ist_umsatz",
+        "prognose"
+      ],
+      "units": {
+        "ist_umsatz": "currency",
+        "prognose": "currency"
+      },
+      "data": [
+        {
+          "monat": "2026-04",
+          "ist_umsatz": 23324.45,
+          "prognose": 24819.87
+        },
+        {
+          "monat": "2026-05",
+          "ist_umsatz": 20017.95,
+          "prognose": 24960.87
+        },
+        {
+          "monat": "2026-06",
+          "ist_umsatz": 9479.85,
+          "prognose": 25101.87
+        },
+        {
+          "monat": "2026-07",
+          "ist_umsatz": 21726.8,
+          "prognose": 25242.87
+        },
+        {
+          "monat": "2026-08",
+          "ist_umsatz": 17543.9,
+          "prognose": 25383.87
+        },
+        {
+          "monat": "2026-09",
+          "ist_umsatz": 22704.6,
+          "prognose": 25524.87
+        },
+        {
+          "monat": "2026-10",
+          "ist_umsatz": 68936.8,
+          "prognose": 25665.87
+        },
+        {
+          "monat": "2026-11",
+          "ist_umsatz": 30087.5,
+          "prognose": 25806.87
+        },
+        {
+          "monat": "2026-12*",
+          "ist_umsatz": null,
+          "prognose": 25947.86
+        },
+        {
+          "monat": "2027-01*",
+          "ist_umsatz": null,
+          "prognose": 26088.86
+        },
+        {
+          "monat": "2027-02*",
+          "ist_umsatz": null,
+          "prognose": 26229.86
+        }
+      ]
+    }
+  },
+  {
+    "id": "returns-anomaly",
+    "shortTitle": "Retouren",
+    "chartLabel": "Rangliste",
+    "engine": "sql",
+    "question": "Bei welchem Produkt gibt es auffällig viele Retouren?",
+    "insight": "Bei 20 von 52 Bestellungen mit Bluetooth Earbuds XR-7 gab es eine Retoure. Welcher Artikel der Grund war, ist nicht erfasst.",
+    "kpiLabel": "Höchste Retourenquote",
+    "kpiValue": "38,5 %",
+    "kpiNote": "Bestellungen mit Bluetooth Earbuds XR-7",
+    "chartTitle": "Anteil retournierter Bestellungen",
+    "code": "SELECT p.produktname,\n       COUNT(*) AS bestellungen,\n       ROUND(COUNT(*) FILTER (WHERE b.status = 'retourniert') * 100.0 / NULLIF(COUNT(*), 0), 1) AS retourenquote_pct\nFROM bestellpositionen bp\nJOIN bestellungen b ON bp.bestellung_id = b.id\nJOIN produkte p ON bp.produkt_id = p.id\nGROUP BY p.produktname\nHAVING COUNT(*) >= 15\nORDER BY retourenquote_pct DESC\nLIMIT 6",
+    "chart": {
+      "type": "bar",
+      "horizontal": true,
+      "x_key": "produktname",
+      "y_keys": [
+        "retourenquote_pct"
+      ],
+      "units": {
+        "retourenquote_pct": "percent"
+      },
+      "data": [
+        {
+          "produktname": "Bluetooth Earbuds XR-7",
+          "bestellungen": 52,
+          "retourenquote_pct": 38.5
+        },
+        {
+          "produktname": "Analytics Suite Pro 1J",
+          "bestellungen": 54,
+          "retourenquote_pct": 20.4
+        },
+        {
+          "produktname": "Security Shield Team 1J",
+          "bestellungen": 43,
+          "retourenquote_pct": 16.3
+        },
+        {
+          "produktname": "LED Schreibtischlampe",
+          "bestellungen": 39,
+          "retourenquote_pct": 15.4
+        },
+        {
+          "produktname": "Vertikale Funkmaus",
+          "bestellungen": 47,
+          "retourenquote_pct": 14.9
+        },
+        {
+          "produktname": "Laptop Air 13",
+          "bestellungen": 50,
+          "retourenquote_pct": 14.0
+        }
+      ]
+    }
+  },
+  {
+    "id": "region-segment-pivot",
+    "shortTitle": "Regionen",
+    "chartLabel": "Vergleich",
+    "engine": "sql",
+    "question": "Welche Regionen und Kundengruppen sorgen für den größten Umsatz?",
+    "insight": "Ost liegt beim Umsatz vorn. Davon entfallen rund 109.764 € auf Großkunden, knapp die Hälfte des regionalen Umsatzes.",
+    "kpiLabel": "Stärkste Region",
+    "kpiValue": "221.731 €",
+    "kpiNote": "Region Ost · alle Kundengruppen",
+    "chartTitle": "Umsatz nach Region und Kundengruppe",
+    "code": "SELECT k.region, k.segment,\n       ROUND(SUM(bp.menge * bp.einzelpreis * (1 - bp.rabatt_anteil)), 2) AS umsatz\nFROM bestellpositionen bp\nJOIN bestellungen b ON bp.bestellung_id = b.id\nJOIN kunden k ON b.kunden_id = k.id\nWHERE b.status = 'abgeschlossen'\nGROUP BY k.region, k.segment\nORDER BY k.region, umsatz DESC",
+    "chart": {
+      "type": "stacked_bar",
+      "x_key": "region",
+      "y_keys": [
+        "Enterprise",
+        "KMU",
+        "Privat"
+      ],
+      "units": {
+        "Enterprise": "currency",
+        "KMU": "currency",
+        "Privat": "currency"
+      },
+      "data": [
+        {
+          "region": "Nord",
+          "Privat": 79779.95,
+          "Enterprise": 79283.7,
+          "KMU": 24639.85
+        },
+        {
+          "region": "Ost",
+          "Enterprise": 109764.45,
+          "Privat": 78620.45,
+          "KMU": 33346.2
+        },
+        {
+          "region": "Schweiz",
+          "Privat": 43210.05,
+          "Enterprise": 33445.05,
+          "KMU": 25415.45
+        },
+        {
+          "region": "Süd",
+          "Privat": 51888.4,
+          "KMU": 31433.1,
+          "Enterprise": 21525.35
+        },
+        {
+          "region": "West",
+          "Enterprise": 46136.1,
+          "KMU": 43057.9,
+          "Privat": 24321.55
+        },
+        {
+          "region": "Österreich",
+          "Privat": 47798.9,
+          "KMU": 38060.4,
+          "Enterprise": 7619.0
+        }
+      ]
+    }
+  }
+]
