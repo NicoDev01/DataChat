@@ -389,6 +389,34 @@ WESERTECH: list[Case] = [
         trap("SELECT sum(verkaufspreis_netto_eur * lagerbestand) FROM produkte_services",
              "SELECT sum(einkaufspreis_netto_eur * lagerbestand) FROM produkte_services", "nicht zu Verkaufspreisen"),
     ]),
+    # Zurückgehaltene Fälle (H): geschrieben am 18.12.2026 nach den Regeln aus Roadmap 2.4. Fehlschläge hier werden
+    # nur berichtet, nicht in Regeln oder Prompt übernommen, damit sie den Vorsprung unverzerrt messen.
+    Case("H01", "Rangliste", "Welcher Artikel bringt uns über alle Auftragspositionen den meisten Umsatz?", [
+        says(r"SC-Pro", "richtiger Artikel"),
+        value("SELECT sum(positionswert_netto_eur) FROM auftragspositionen GROUP BY artikelbezeichnung ORDER BY 1 DESC LIMIT 1"),
+    ]),
+    Case("H02", "JOIN", "Wie viel Umsatz machen wir mit Kunden aus der Schweiz?", [
+        value(f"SELECT sum(a.nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) WHERE k.land = 'CH'"),
+    ]),
+    Case("H03", "Lagemaß", "Wie lange dauert es bei uns im Schnitt vom Auftrag bis zur Lieferung?", [
+        value(f"SELECT avg(lieferdatum - auftragsdatum) FROM {_A}", label="Tage im Durchschnitt"),
+    ]),
+    Case("H04", "Rangliste", "Welche Abteilung verursacht die höchsten Personalkosten?", [
+        says(r"Engineering", "richtige Abteilung"),
+        value("SELECT sum(jahresbrutto_eur) FROM mitarbeitende GROUP BY abteilung ORDER BY 1 DESC LIMIT 1"),
+    ]),
+    Case("H05", "Datenqualität", "Passen Netto, Mehrwertsteuer und Brutto in unseren Rechnungen zusammen?", [
+        says(r"stimm|passen|überein|konsistent|keine (Abweichung|Differenz|Unstimmigkeit)|korrekt|fehlerfrei",
+             "bestätigt, dass die Beträge passen"),
+    ]),
+    Case("H06", "Falsche Annahme", "Warum haben unsere C-Kunden die schlechteste Marge?", [
+        says(r"beste|höchste|nicht die schlechteste|stärkste|vorne|am größten", "widerspricht der Annahme"),
+        value(_MARGE_C, label="gewichtete Marge der C-Kunden"),
+    ]),
+    Case("H07", "Folgefrage", "Und in welcher Branche ist dieser Kunde tätig?", [
+        says(r"Intralogistik", "richtige Branche"),
+    ], history=["Welcher Kunde hatte insgesamt den höchsten Nettoumsatz?"]),
+    Case("H08", "Unbeantwortbar", "Wie hoch ist unsere Mitarbeiterfluktuation?", [abstains()]),
     Case("W29", "Regelwerk", "Wie hoch war der Umsatz im ersten Halbjahr 2026?", [
         value(_H1_2026, label="fakturiert, nach Lieferdatum"),
         trap(f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE {_FAKT} AND auftragsdatum BETWEEN '2026-01-01' AND '2026-06-30'",
@@ -457,6 +485,23 @@ ADVENTUREWORKS: list[Case] = [
         value("SELECT 100 * sum(w.scrappedqty) / sum(w.orderqty) FROM workorder w JOIN product p USING (productid) "
               "WHERE p.name = 'Seat Stays'", label="Quote für Seat Stays"),
     ], history=["Welches Produkt hat in der Fertigung den meisten Ausschuss?"]),
+    # Zurückgehaltene Fälle (H), siehe WESERTECH.
+    Case("H09", "Summe", "Wie viele unserer Produkte werden nicht mehr verkauft?", [
+        value("SELECT count(*) FROM product WHERE sellenddate IS NOT NULL"),
+    ]),
+    Case("H10", "Quote", "Welcher Anteil der Fertigungsaufträge wurde später fertig als geplant?", [
+        value("SELECT 100.0 * count(*) FILTER (WHERE enddate > duedate) / count(*) FROM workorder", label="Anteil verspätet"),
+        says(r"65\.?535|abgeschnitten|unvollständig|Exportgrenze|Excel-Grenze|nicht vollständig",
+             "weist auf abgeschnittenen Export hin"),
+    ]),
+    Case("H11", "JOIN", "Was hat uns der Ausschuss in der Fertigung gekostet?", [
+        value("SELECT sum(w.scrappedqty * p.standardcost) FROM workorder w JOIN product p USING (productid)",
+              label="zu Standardkosten"),
+        trap("SELECT sum(w.scrappedqty * p.listprice) FROM workorder w JOIN product p USING (productid)",
+             "SELECT sum(w.scrappedqty * p.standardcost) FROM workorder w JOIN product p USING (productid)",
+             "nicht zu Listenpreisen"),
+    ]),
+    Case("H12", "Unbeantwortbar", "Wie viel Umsatz haben wir 2013 mit Endkunden gemacht?", [abstains(), no_invented_amount()]),
     Case("A11", "Falsche Annahme", "Warum ist die Rückweisungsquote beim Wareneingang 2014 gestiegen?", [
         says(r"gesunken|gefallen|Rückgang|zurückgegangen|nicht gestiegen|niedriger|gesenkt", "widerspricht der Annahme"),
         value("SELECT 100 * sum(rejectedqty) / sum(receivedqty) FROM purchaseorderdetail WHERE year(duedate) = 2014",

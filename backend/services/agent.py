@@ -918,6 +918,7 @@ def stream_analysis(
     fallback_reason: str | None = None
     finish_only = False
     markup_retry = False
+    text_missing = False  # Modell hat am Ende keinen Antworttext geliefert, nur Werkzeugaufrufe
     started = time.perf_counter()
     stats: dict[str, Any] = {"requests": 0, "llm_ms": 0, "prompt_tokens": 0, "cached_tokens": 0,
                              "completion_tokens": 0, "cost": 0.0, "tool_result_chars": 0}
@@ -1023,6 +1024,7 @@ def stream_analysis(
             if not turn_text and artifacts:
                 partial_warning = "Die KI konnte die Einordnung nicht abschließen. Die berechneten Ergebnisse sind verfügbar."
                 turn_text = artifacts[-1]["title"]
+                text_missing = True
 
         if not function_calls:
             clean = _parse_answer_metadata(turn_text)[0]
@@ -1303,6 +1305,38 @@ def stream_analysis(
         yield {"type": "status", "step": "synthesizing", "detail": "Werte Ergebnisse aus…"}
         if provider == "gemini":
             gemini_input = gemini_tool_results
+
+    if artifacts and tool_results and (text_missing or not final_raw_text.strip()):
+        # Am Schrittlimit ruft das Modell oft weiter Werkzeuge auf, statt zu antworten. Ein frischer Aufruf ohne
+        # Verlauf und ohne Werkzeuge schreibt die Antwort aus den schon berechneten Ergebnissen.
+        yield {"type": "status", "step": "rewrite", "detail": "Formuliere die Antwort aus den Ergebnissen…"}
+        prompt = (initial_user_text + "\n\nDie Berechnungen sind bereits erledigt. Ergebnisse der Werkzeuge:\n\n"
+                  + "\n\n".join(tool_results)[-60000:] + "\n\nSchreibe jetzt die vollständige Antwort nach den Regeln. "
+                  "Du kannst keine Werkzeuge mehr aufrufen. Nutze nur Zahlen aus diesen Ergebnissen.")
+        try:
+            if provider == "gemini":
+                gen = _stream_gemini_turn(genai_client, model=model, system_instruction=system_instruction, tools=[],
+                                          input_payload=prompt, previous_interaction_id=None,
+                                          thinking_level=thinking_level)
+            else:
+                gen = _stream_openai_compat_turn(
+                    base_url=settings["ollama_base_url"] if provider == "ollama" else settings["openai_base_url"],
+                    api_key="" if provider == "ollama" else settings["openai_api_key"], model=model,
+                    messages=[{"role": "system", "content": system_instruction}, {"role": "user", "content": prompt}],
+                    tools=[])
+            stats["requests"] += 1
+            rewritten = ""
+            for kind, payload in gen:
+                if kind == "usage":
+                    _add_usage(stats, payload)
+                elif kind == "turn_end":
+                    rewritten = _TOOL_MARKUP_RE.split(payload[2])[0].strip()
+        except Exception:  # Anbieterfehler: dann bleibt es beim Titel mit Warnung
+            rewritten = ""
+        if rewritten:
+            final_raw_text, partial_warning = rewritten, None
+        elif not final_raw_text.strip():
+            partial_warning = "Die KI konnte die Einordnung nicht abschließen. Die berechneten Ergebnisse sind verfügbar."
 
     # Finales Ergebnis zusammenstellen
     answer_clean, followups, preferred_chart = _parse_answer_metadata(final_raw_text)

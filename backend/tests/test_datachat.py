@@ -2032,3 +2032,31 @@ def test_sql_hint_warns_when_year_comparison_includes_incomplete_last_year():
     meta2 = create_session_from_files([("monate.csv", months.encode()), ("auftraege.csv", full.encode())])
     assert query_hints(meta2["session_id"], meta2, "SELECT YEAR(monat) AS jahr, SUM(umsatz_eur) AS u FROM monate GROUP BY 1",
                        ["jahr", "u"], [[2025, 1200], [2026, 1200]]) == []
+
+
+@pytest.mark.parametrize("last_turn", ["markup", "call"])
+def test_answer_is_written_from_results_when_step_limit_is_reached(monkeypatch, last_turn):
+    """Am Schrittlimit (keine Werkzeuge mehr) schreibt das Modell einen Aufruf als Text oder ruft trotzdem ein
+    Werkzeug auf. Dann soll die Antwort aus den berechneten Ergebnissen entstehen, nicht nur ein Diagrammtitel."""
+    from services import agent
+    monkeypatch.setattr(config, "MAX_AGENT_TOOL_STEPS", 2)
+    meta = create_session_from_files([("werte.csv", b"menge\n2\n4")])
+    turns = []
+    call = dict(id="f", name="run_sql", arguments={"sql": "SELECT sum(menge) AS gesamt FROM werte", "title": "Summe der Mengen",
+                                                   "is_final": True})
+    def simulated(client, **kwargs):
+        turns.append(kwargs)
+        if kwargs["tools"]:
+            yield "turn_end", (f"t{len(turns)}", [call], "")
+        elif kwargs["previous_interaction_id"]:
+            if last_turn == "markup":
+                yield "turn_end", ("tx", [], '<｜DSML｜ invoke name="run_sql">SELECT 1')
+            else:
+                yield "turn_end", ("tx", [call], "")
+        else:
+            assert "Ergebnisse der Werkzeuge" in str(kwargs["input_payload"])
+            yield "turn_end", ("fresh", [], "**Die Summe ist 6.**")
+    monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
+    msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
+    assert msg["answer"] == "**Die Summe ist 6.**"
+    assert not msg.get("warning")

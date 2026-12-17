@@ -61,7 +61,7 @@ def test_no_invented_amount_only_checks_first_line():
 
 def test_case_ids_are_unique():
     ids = [c.id for cases in ev.DATASETS.values() for c in cases]
-    assert len(ids) == len(set(ids)) == 69
+    assert len(ids) == len(set(ids)) == 81
 
 
 def test_number_words_count_as_values():

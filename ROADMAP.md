@@ -37,7 +37,7 @@ Ohne schwerere Fragen und einen Vergleich mit einem allgemeinen Agenten lässt s
 
 - [x] **0.1 Prüfsatz auf 51 Fälle ausbauen.** Drei Datensätze, Fallen, unbeantwortbare Fragen, mehrere Modelle, `--offline` und `--rescore`.
 - [x] **0.2 Vergleichsgruppe „allgemeiner Agent“.** Gleiches Modell, nur `run_sql`, kurzer allgemeiner Prompt, keine Prüfregeln, keine Belegprüfung ([eval_baseline.py](backend/eval_baseline.py)). `eval_real.py --baseline` gibt beide Varianten nebeneinander aus. Ergebnis vom 17.12.2026 (siehe Messprotokoll): DataChat 92 % der Einzelantworten, allgemeiner Agent 89 %, bei 2,5-fachen Kosten. Der Vorsprung ist klein und mit DeepSeek sogar negativ. Er liegt bei Datenqualität, Statistik und Mehrdeutigkeit; bei unbeantwortbaren Fragen und falschen Annahmen ist DataChat schlechter. Das ist der wichtigste Befund für die weitere Reihenfolge.
-- [ ] **0.3 Schwerere Fälle ergänzen**, bis die günstigen Modelle unter 80 % liegen. Teilweise erledigt: 13 neue Fälle (Folgefragen, Fachregeln, falsche Annahmen, Namensgleichheit, Zeitraum, Zählebene), jetzt 64 Fälle. Es fehlen der Datensatz mit vielen Tabellen und die offenen Strategiefragen. DeepSeek V4.1 Flash besteht trotzdem 59 von 64, die Fälle sind also noch zu leicht.
+- [ ] **0.3 Schwerere Fälle ergänzen**, bis die günstigen Modelle unter 80 % liegen. Teilweise erledigt: 13 neue Fälle (Folgefragen, Fachregeln, falsche Annahmen, Namensgleichheit, Zeitraum, Zählebene), jetzt 64 Fälle. Es fehlen der Datensatz mit vielen Tabellen und die offenen Strategiefragen. DeepSeek V4.1 Flash besteht trotzdem 59 von 64, die Fälle sind also noch zu leicht. Am 18.12.2026 kamen 12 zurückgehaltene Fälle H01 bis H12 dazu, geschrieben nach den Regeln aus 2.4. Ihre Fehlschläge werden nur berichtet und nicht in Regeln übernommen, damit sie den Vorsprung unverzerrt messen.
   - Folgefragen über zwei bis drei Runden („und nur A-Kunden?“, „und im Vorjahr?“)
   - Fachdefinitionen, die vom Spaltennamen abweichen (Umsatz ohne Stornos, netto statt brutto, nur abgeschlossene Aufträge)
   - Fragen mit falscher Annahme („Warum ist der Umsatz 2026 gestiegen?“, obwohl er gefallen ist)
@@ -123,6 +123,8 @@ Phase 1 kommt vor der Skalierung, weil eine falsche Definition auch bei 100 Zeil
 | 17.12.2026 | dito | DeepSeek V4.1 Flash 1214 | 61/64 (188/192) | 0,35 $ | |
 | 17.12.2026 | dito | Qwen 4 35B A3B | 52/64 (179/192) | 0,22 $ | Zusammen 549/576. Besser: W08 7→1, W13 6→2, W12 5→2, W17 6→3 Fehlschläge. Schlechter: W24 0→2 (Qwen-Aussetzer), A11 bleibt 5 von 9 (Quote über andere Monate als die Referenz) |
 | 17.12.2026 | Regelwerk-Fälle W29–W33 (Prüfung für 1.1), je dreimal | 3 Modelle | DataChat 41/45, Agent 43/45 Einzelantworten | 0,15 $ | Freitext-Regeln reichen; Fehler v. a. Qwen und W31 (aktive Kunden) |
+| 18.12.2026 | Zurückgehaltene Fälle H01–H12, je dreimal | DeepSeek V4.1 Flash 1214 | DataChat 11/12 (34/36), Agent 9/12 (32/36) | 0,12 $ | DataChat scheitert nur an H11, beide Male am Schrittlimit ohne Antworttext. Agent: ungewichtete Marge (H06), 0 % Fluktuation ohne Daten (H08), Ersatzumsatz aus Transaktionen (H12) |
+| 18.12.2026 | Antwort am Schrittlimit aus den Ergebnissen schreiben (frischer Aufruf ohne Werkzeuge) | DeepSeek V4.1 Flash 1214 | H11, A11, W17, W22 je dreimal: 11/12 Läufe bestanden, 11 von 12 mit Antworttext. Vorher ohne Antworttext: H11 in 2 von 3 Läufen, A11, W17 und W22 je einmal in den Läufen vom 17.12. | 0,09 $ | Ein W22-Lauf endet weiter nur mit Titel; A11 jetzt 3/3 bestanden |
 
 ## Quellen
 
