@@ -197,6 +197,17 @@ def _numbers(node: Any) -> list[float]:
 _THRESHOLD = re.compile(r"(?:[<>]=?|<>|!=|=|\bBETWEEN|\bAND)\s*(-?\d+(?:\.\d+)?)(?![\w.])", re.I)
 
 
+_ROUND_THRESHOLD_WORD = re.compile(r"(?:über|mehr als|ab|unter|weniger als|oberhalb von|unterhalb von|mindestens|"
+                                  r"höchstens|bis zu|größer als|kleiner als)\s*$", re.I)
+
+
+def _is_round(amount: float) -> bool:
+    """Runde Schwelle wie 100.000, 5.000 oder 20: höchstens zwei geltende Ziffern."""
+    if amount <= 0 or amount != int(amount):
+        return False
+    return len(str(int(amount)).rstrip("0")) <= 2
+
+
 def _quantity(match: re.Match) -> tuple[str, float, float, str]:
     """Zahl, Betrag, Faktor (Tsd./Mio./Mrd.) und vereinheitlichte Einheit eines _QUANTITY-Treffers."""
     text, scale, unit = match.groups()
@@ -262,8 +273,11 @@ def unsupported(answer: str, artifacts: list[dict], known_counts: list[float] | 
     # Zeilenzahlen der Tabellen ("79 von 80 Kunden") stehen im Profil, nicht in jedem Ergebnis.
     values.extend((float(n), "#sql") for n in known_counts or [])
     issues = []
-    for match in _QUANTITY.finditer(answer.replace("**", "")):
+    plain = answer.replace("**", "")
+    for match in _QUANTITY.finditer(plain):
         text, amount, factor, unit = _quantity(match)
+        if _ROUND_THRESHOLD_WORD.search(plain[max(0, match.start() - 25):match.start()]) and _is_round(amount):
+            continue  # "Aufträge über 100.000 €" beschreibt eine Schwelle, kein Rechenergebnis
         eps = 0.500001 * 10 ** -len(text.partition(",")[2])
         # Rückgänge werden im Text als Betrag genannt ("sank um 500 €"), im Ergebnis stehen sie negativ.
         decimals = len(text.partition(",")[2])

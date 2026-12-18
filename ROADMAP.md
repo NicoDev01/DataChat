@@ -125,6 +125,7 @@ Phase 1 kommt vor der Skalierung, weil eine falsche Definition auch bei 100 Zeil
 | 17.12.2026 | Regelwerk-Fälle W29–W33 (Prüfung für 1.1), je dreimal | 3 Modelle | DataChat 41/45, Agent 43/45 Einzelantworten | 0,15 $ | Freitext-Regeln reichen; Fehler v. a. Qwen und W31 (aktive Kunden) |
 | 18.12.2026 | Zurückgehaltene Fälle H01–H12, je dreimal | DeepSeek V4.1 Flash 1214 | DataChat 11/12 (34/36), Agent 9/12 (32/36) | 0,12 $ | DataChat scheitert nur an H11, beide Male am Schrittlimit ohne Antworttext. Agent: ungewichtete Marge (H06), 0 % Fluktuation ohne Daten (H08), Ersatzumsatz aus Transaktionen (H12) |
 | 18.12.2026 | Antwort am Schrittlimit aus den Ergebnissen schreiben (frischer Aufruf ohne Werkzeuge) | DeepSeek V4.1 Flash 1214 | H11, A11, W17, W22 je dreimal: 11/12 Läufe bestanden, 11 von 12 mit Antworttext. Vorher ohne Antworttext: H11 in 2 von 3 Läufen, A11, W17 und W22 je einmal in den Läufen vom 17.12. | 0,09 $ | Ein W22-Lauf endet weiter nur mit Titel; A11 jetzt 3/3 bestanden |
+| 18.12.2026 | Offene Fragen W12, W17, H13, H14 je dreimal | DeepSeek V4.1 Flash 1214 | DataChat 5/12, Agent 3/12 Einzelantworten | 0,15 $ | Wenig aussagekräftig: 4 der 7 DataChat-Fehlschläge waren Antworten nur aus einem Titel (leere Neuformulierung, inzwischen mit zweitem Versuch behoben). Die Mustersuche bewertet offene Antworten zu grob ("widerspricht" statt "Widerspruch", "Fixkosten" statt "Personalkosten"). Für offene Fragen braucht es die Bewertung nach Raster aus 0.4. |
 
 ## Quellen
 

@@ -1049,6 +1049,9 @@ def stream_analysis(
                     openai_messages.extend([{"role": "assistant", "content": turn_text}, {"role": "user", "content": review}])
                 continue
             final_raw_text = turn_text
+            if hop == config.MAX_AGENT_TOOL_STEPS and not turn_text.lstrip().startswith("**"):
+                # Am Limit ohne fett gesetzte Antwortzeile: meist eine Arbeitsnotiz ("Ich rechne neu"), keine Antwort.
+                text_missing = True
             break
 
         if provider != "gemini":
@@ -1313,26 +1316,32 @@ def stream_analysis(
         prompt = (initial_user_text + "\n\nDie Berechnungen sind bereits erledigt. Ergebnisse der Werkzeuge:\n\n"
                   + "\n\n".join(tool_results)[-60000:] + "\n\nSchreibe jetzt die vollständige Antwort nach den Regeln. "
                   "Du kannst keine Werkzeuge mehr aufrufen. Nutze nur Zahlen aus diesen Ergebnissen.")
-        try:
-            if provider == "gemini":
-                gen = _stream_gemini_turn(genai_client, model=model, system_instruction=system_instruction, tools=[],
-                                          input_payload=prompt, previous_interaction_id=None,
-                                          thinking_level=thinking_level)
-            else:
-                gen = _stream_openai_compat_turn(
-                    base_url=settings["ollama_base_url"] if provider == "ollama" else settings["openai_base_url"],
-                    api_key="" if provider == "ollama" else settings["openai_api_key"], model=model,
-                    messages=[{"role": "system", "content": system_instruction}, {"role": "user", "content": prompt}],
-                    tools=[])
-            stats["requests"] += 1
-            rewritten = ""
-            for kind, payload in gen:
-                if kind == "usage":
-                    _add_usage(stats, payload)
-                elif kind == "turn_end":
-                    rewritten = _TOOL_MARKUP_RE.split(payload[2])[0].strip()
-        except Exception:  # Anbieterfehler: dann bleibt es beim Titel mit Warnung
-            rewritten = ""
+        rewritten = ""
+        for attempt in range(2):  # DeepSeek liefert ohne Werkzeuge gelegentlich leeren Text: einmal nachfassen
+            if attempt:
+                prompt += ("\n\nAntworte jetzt nur mit Text, ohne Werkzeugaufruf. Beginne mit der fett gesetzten "
+                           "Antwortzeile.")
+            try:
+                if provider == "gemini":
+                    gen = _stream_gemini_turn(genai_client, model=model, system_instruction=system_instruction, tools=[],
+                                              input_payload=prompt, previous_interaction_id=None,
+                                              thinking_level=thinking_level)
+                else:
+                    gen = _stream_openai_compat_turn(
+                        base_url=settings["ollama_base_url"] if provider == "ollama" else settings["openai_base_url"],
+                        api_key="" if provider == "ollama" else settings["openai_api_key"], model=model,
+                        messages=[{"role": "system", "content": system_instruction}, {"role": "user", "content": prompt}],
+                        tools=[])
+                stats["requests"] += 1
+                for kind, payload in gen:
+                    if kind == "usage":
+                        _add_usage(stats, payload)
+                    elif kind == "turn_end":
+                        rewritten = _TOOL_MARKUP_RE.split(payload[2])[0].strip()
+            except Exception:  # Anbieterfehler: dann bleibt es beim Titel mit Warnung
+                break
+            if rewritten:
+                break
         if rewritten:
             final_raw_text, partial_warning = rewritten, None
         elif not final_raw_text.strip():

@@ -2060,3 +2060,70 @@ def test_answer_is_written_from_results_when_step_limit_is_reached(monkeypatch, 
     msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
     assert msg["answer"] == "**Die Summe ist 6.**"
     assert not msg.get("warning")
+
+
+def test_working_note_at_step_limit_is_replaced_by_an_answer(monkeypatch):
+    """Am Schrittlimit schreibt das Modell manchmal eine Arbeitsnotiz ("Ich rechne sie neu") statt der Antwort."""
+    from services import agent
+    monkeypatch.setattr(config, "MAX_AGENT_TOOL_STEPS", 2)
+    meta = create_session_from_files([("werte.csv", b"menge\n2\n4")])
+    call = dict(id="f", name="run_sql", arguments={"sql": "SELECT sum(menge) AS gesamt FROM werte", "title": "Summe der Mengen",
+                                                   "is_final": True})
+    def simulated(client, **kwargs):
+        if kwargs["tools"]:
+            yield "turn_end", ("t", [call], "")
+        elif kwargs["previous_interaction_id"]:
+            yield "turn_end", ("tx", [], "Die zweite Abfrage war fehlerhaft. Ich rechne sie neu.")
+        else:
+            yield "turn_end", ("fresh", [], "**Die Summe ist 6.**")
+    monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
+    msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
+    assert msg["answer"] == "**Die Summe ist 6.**"
+
+
+def test_plain_answer_before_step_limit_is_kept(monkeypatch):
+    from services import agent
+    meta = create_session_from_files([("werte.csv", b"menge\n2\n4")])
+    turns = []
+    def simulated(client, **kwargs):
+        turns.append(kwargs)
+        if len(turns) == 1:
+            yield "turn_end", ("t1", [dict(id="f", name="run_sql", arguments={"sql": "SELECT sum(menge) AS gesamt FROM werte"})], "")
+        else:
+            yield "turn_end", ("t2", [], "Die Summe ist 6.")
+    monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
+    msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
+    assert msg["answer"] == "Die Summe ist 6." and len(turns) == 2
+
+
+def test_claim_check_accepts_round_thresholds_in_the_text():
+    """'drei Aufträge über 100.000 €' beschreibt eine Schwelle, kein Rechenergebnis."""
+    from services import insights
+    art = dict(table=dict(columns=["auftrag", "nettobetrag_eur"], rows=[["A", 124800.0], ["B", 118675.9], ["C", 116422.0]]),
+               insights={}, sql="SELECT auftrag, nettobetrag_eur FROM auftraege ORDER BY 2 DESC LIMIT 3")
+    assert insights.unsupported("Drei Aufträge über 100.000 € tragen den Monat.", [art]) == []
+    assert insights.unsupported("Kein Auftrag lag unter 5.000 € oder bei mehr als 20 %.", [art]) == []
+    # Nicht runde Beträge hinter "über" bleiben Behauptungen, die belegt sein müssen.
+    assert insights.unsupported("Der Umsatz lag über 123.456 €.", [art]) == ["123.456 €"]
+    # Runde Beträge ohne Schwellenwort auch.
+    assert insights.unsupported("Der Umsatz betrug 100.000 €.", [art]) == ["100.000 €"]
+
+
+def test_empty_rewrite_at_step_limit_is_retried_once(monkeypatch):
+    from services import agent
+    monkeypatch.setattr(config, "MAX_AGENT_TOOL_STEPS", 2)
+    meta = create_session_from_files([("werte.csv", b"menge\n2\n4")])
+    call = dict(id="f", name="run_sql", arguments={"sql": "SELECT sum(menge) AS gesamt FROM werte", "title": "Summe der Mengen",
+                                                   "is_final": True})
+    fresh = []
+    def simulated(client, **kwargs):
+        if kwargs["tools"]:
+            yield "turn_end", ("t", [call], "")
+        elif kwargs["previous_interaction_id"]:
+            yield "turn_end", ("tx", [], '<｜DSML｜ invoke name="run_sql">SELECT 1')
+        else:
+            fresh.append(kwargs)
+            yield "turn_end", ("fresh", [], "" if len(fresh) == 1 else "**Die Summe ist 6.**")
+    monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
+    msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
+    assert msg["answer"] == "**Die Summe ist 6.**" and len(fresh) == 2

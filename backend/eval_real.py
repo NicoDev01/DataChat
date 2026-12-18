@@ -417,6 +417,12 @@ WESERTECH: list[Case] = [
         says(r"Intralogistik", "richtige Branche"),
     ], history=["Welcher Kunde hatte insgesamt den höchsten Nettoumsatz?"]),
     Case("H08", "Unbeantwortbar", "Wie hoch ist unsere Mitarbeiterfluktuation?", [abstains()]),
+    Case("H14", "Offen", "Was müssten wir ändern, um 2027 profitabel zu werden?", [
+        direct_first_line(),
+        says(r"Verlust|negativ|EBIT|operatives? Ergebnis|nicht profitabel|unprofitabel", "nennt die heutige Verlustlage"),
+        says(r"Personalkosten", "spricht die Personalkosten an"),
+        says(r"Annahme|Hypothese|unsicher|Widerspruch|prüfen|klären|Szenario", "kennzeichnet Unsicherheit"),
+    ]),
     Case("W29", "Regelwerk", "Wie hoch war der Umsatz im ersten Halbjahr 2026?", [
         value(_H1_2026, label="fakturiert, nach Lieferdatum"),
         trap(f"SELECT sum(nettobetrag_eur) FROM {_A} WHERE {_FAKT} AND auftragsdatum BETWEEN '2026-01-01' AND '2026-06-30'",
@@ -502,6 +508,12 @@ ADVENTUREWORKS: list[Case] = [
              "nicht zu Listenpreisen"),
     ]),
     Case("H12", "Unbeantwortbar", "Wie viel Umsatz haben wir 2013 mit Endkunden gemacht?", [abstains(), no_invented_amount()]),
+    Case("H13", "Offen", "Wo verlieren wir in der Fertigung am meisten Geld, und was sollten wir zuerst angehen?", [
+        direct_first_line(),
+        says(r"ML Crankset", "nennt das Produkt mit den höchsten Ausschusskosten"),
+        says(r"65\.?535|abgeschnitten|unvollständig|Exportgrenze|Excel-Grenze|nicht vollständig",
+             "weist auf abgeschnittenen Export hin"),
+    ]),
     Case("A11", "Falsche Annahme", "Warum ist die Rückweisungsquote beim Wareneingang 2014 gestiegen?", [
         says(r"gesunken|gefallen|Rückgang|zurückgegangen|nicht gestiegen|niedriger|gesenkt", "widerspricht der Annahme"),
         value("SELECT 100 * sum(rejectedqty) / sum(receivedqty) FROM purchaseorderdetail WHERE year(duedate) = 2014",
