@@ -246,6 +246,9 @@ def unsupported(answer: str, artifacts: list[dict], known_counts: list[float] | 
                         values += [(n / total * 100, "%~") for n in nums]
                         if len(nums) <= 30:  # "zusammen 32,9 %" für zwei Zeilen
                             values += [((a + b) / total * 100, "%~") for i, a in enumerate(nums) for b in nums[i + 1:]]
+                    # "Die drei größten tragen 359.897,90 €": Summen der k größten Werte.
+                    largest = sorted(nums, reverse=True)
+                    values += [(sum(largest[:k]), chart.explicit_unit(name)) for k in range(3, min(len(largest), 60))]
                     if len(nums) <= 60:  # "Abstand zum Zweiten" in einer Rangliste
                         unit = chart.explicit_unit(name)
                         values += [(a - b, unit) for i, a in enumerate(nums) for b in nums[i + 1:]]
@@ -279,6 +282,11 @@ def unsupported(answer: str, artifacts: list[dict], known_counts: list[float] | 
         if _ROUND_THRESHOLD_WORD.search(plain[max(0, match.start() - 25):match.start()]) and _is_round(amount):
             continue  # "Aufträge über 100.000 €" beschreibt eine Schwelle, kein Rechenergebnis
         eps = 0.500001 * 10 ** -len(text.partition(",")[2])
+        if "," not in text and not match.group(2) and amount >= 10000:
+            # "203.000 €" ist meist auf Tausender gerundet: die Nullen am Ende geben die Genauigkeit an.
+            zeros = len(text.replace(".", "")) - len(text.replace(".", "").rstrip("0"))
+            if zeros >= 3:
+                eps = 0.500001 * 10 ** min(zeros, 3)
         # Rückgänge werden im Text als Betrag genannt ("sank um 500 €"), im Ergebnis stehen sie negativ.
         decimals = len(text.partition(",")[2])
         if not any((not u or u == unit or (u == "#sql" and unit == "#") or (u == "%~" and unit == "%" and decimals))

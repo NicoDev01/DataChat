@@ -919,6 +919,7 @@ def stream_analysis(
     finish_only = False
     markup_retry = False
     text_missing = False  # Modell hat am Ende keinen Antworttext geliefert, nur Werkzeugaufrufe
+    draft_issues: list[str] = []  # Nicht belegte Werte in der letzten Fassung, ohne Nachrechenrunde mehr
     started = time.perf_counter()
     stats: dict[str, Any] = {"requests": 0, "llm_ms": 0, "prompt_tokens": 0, "cached_tokens": 0,
                              "completion_tokens": 0, "cost": 0.0, "tool_result_chars": 0}
@@ -1049,6 +1050,7 @@ def stream_analysis(
                     openai_messages.extend([{"role": "assistant", "content": turn_text}, {"role": "user", "content": review}])
                 continue
             final_raw_text = turn_text
+            draft_issues = missing
             if hop == config.MAX_AGENT_TOOL_STEPS and not turn_text.lstrip().startswith("**"):
                 # Am Limit ohne fett gesetzte Antwortzeile: meist eine Arbeitsnotiz ("Ich rechne neu"), keine Antwort.
                 text_missing = True
@@ -1309,13 +1311,18 @@ def stream_analysis(
         if provider == "gemini":
             gemini_input = gemini_tool_results
 
-    if artifacts and tool_results and (text_missing or not final_raw_text.strip()):
+    if artifacts and tool_results and (text_missing or not final_raw_text.strip() or draft_issues):
         # Am Schrittlimit ruft das Modell oft weiter Werkzeuge auf, statt zu antworten. Ein frischer Aufruf ohne
         # Verlauf und ohne Werkzeuge schreibt die Antwort aus den schon berechneten Ergebnissen.
         yield {"type": "status", "step": "rewrite", "detail": "Formuliere die Antwort aus den Ergebnissen…"}
         prompt = (initial_user_text + "\n\nDie Berechnungen sind bereits erledigt. Ergebnisse der Werkzeuge:\n\n"
                   + "\n\n".join(tool_results)[-60000:] + "\n\nSchreibe jetzt die vollständige Antwort nach den Regeln. "
                   "Du kannst keine Werkzeuge mehr aufrufen. Nutze nur Zahlen aus diesen Ergebnissen.")
+        if draft_issues and not text_missing:
+            # Abschreibfehler wie 1.392.220,51 statt 1.399.220,51: den Entwurf mit den Ergebnissen abgleichen lassen.
+            prompt += ("\n\nEntwurf:\n" + final_raw_text + "\n\nIm Entwurf stehen Werte, die in keinem Ergebnis "
+                       "vorkommen: " + ", ".join(draft_issues) + ". Übernimm den Entwurf, ersetze diese Werte durch die "
+                       "richtigen aus den Ergebnissen oder streiche sie. Ändere sonst nichts.")
         rewritten = ""
         for attempt in range(2):  # DeepSeek liefert ohne Werkzeuge gelegentlich leeren Text: einmal nachfassen
             if attempt:
@@ -1342,6 +1349,12 @@ def stream_analysis(
                 break
             if rewritten:
                 break
+        if rewritten and draft_issues and not text_missing:
+            # Nur übernehmen, wenn die neue Fassung weniger nicht belegte Werte hat als der Entwurf.
+            still = insights.unsupported(_parse_answer_metadata(rewritten)[0], evidence + _prompt_evidence(meta),
+                                         _table_sizes(meta))
+            if len(still) >= len(draft_issues):
+                rewritten = ""
         if rewritten:
             final_raw_text, partial_warning = rewritten, None
         elif not final_raw_text.strip():

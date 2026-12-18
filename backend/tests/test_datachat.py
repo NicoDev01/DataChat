@@ -2127,3 +2127,40 @@ def test_empty_rewrite_at_step_limit_is_retried_once(monkeypatch):
     monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
     msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
     assert msg["answer"] == "**Die Summe ist 6.**" and len(fresh) == 2
+
+
+def test_claim_check_accepts_sum_of_largest_values_and_rounded_amounts():
+    from services import insights
+    art = dict(table=dict(columns=["auftrag", "nettobetrag_eur"],
+                          rows=[["A", 124800.0], ["B", 118675.9], ["C", 116422.0], ["D", 40000.0], ["E", 20000.0]]),
+               insights={}, sql="SELECT auftrag, nettobetrag_eur FROM auftraege")
+    # Die drei größten zusammen
+    assert insights.unsupported("Drei Aufträge tragen 359.897,90 €.", [art]) == []
+    # Auf Tausender gerundet: 118.675,90 € als "119.000 €"
+    assert insights.unsupported("Der zweitgrößte Auftrag hat rund 119.000 €.", [art]) == []
+    # Falsche Werte bleiben auffällig
+    assert insights.unsupported("Drei Aufträge tragen 352.897,90 €.", [art]) == ["352.897,90 €"]
+    assert insights.unsupported("Der Auftrag hat 117.000 €.", [art]) == ["117.000 €"]
+
+
+def test_wrong_numbers_at_step_limit_are_rewritten_from_results(monkeypatch):
+    """Am Schrittlimit gibt es keine Nachrechenrunde mehr. Abschreibfehler sollen trotzdem nicht stehen bleiben."""
+    from services import agent
+    monkeypatch.setattr(config, "MAX_AGENT_TOOL_STEPS", 2)
+    meta = create_session_from_files([("werte.csv", b"betrag_eur\n2\n4")])
+    call = dict(id="f", name="run_sql", arguments={"sql": "SELECT sum(betrag_eur) AS gesamt_eur FROM werte",
+                                                   "title": "Summe", "is_final": True})
+    fresh = []
+    def simulated(client, **kwargs):
+        if kwargs["tools"]:
+            yield "turn_end", ("t", [call], "")
+        elif kwargs["previous_interaction_id"]:
+            yield "turn_end", ("tx", [], "**Die Summe beträgt 7,00 €.**")
+        else:
+            fresh.append(kwargs)
+            assert "7,00 €" in str(kwargs["input_payload"])
+            yield "turn_end", ("fresh", [], "**Die Summe beträgt 6,00 €.**")
+    monkeypatch.setattr(agent, "_stream_gemini_turn", simulated)
+    msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
+    assert msg["answer"] == "**Die Summe beträgt 6,00 €.**" and len(fresh) == 1
+    assert "Nicht durch die Rechenergebnisse belegt" not in (msg.get("warning") or "")
