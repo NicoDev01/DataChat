@@ -1,0 +1,15 @@
+name: Erfahrungsbericht
+description: Erzähl kurz, wofür du DataChat nutzt
+labels: [erfahrungsbericht]
+body:
+  - type: textarea
+    id: einsatz
+    attributes:
+      label: Wofür nutzt du DataChat?
+      description: Zum Beispiel Branche, Art der Daten, wer damit arbeitet
+    validations:
+      required: true
+  - type: textarea
+    id: gut
+    attributes:
+      label: Was hilft dir, was fehlt?

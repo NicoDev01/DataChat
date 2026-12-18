@@ -1,0 +1,35 @@
+name: Falsche oder unklare Antwort
+description: DataChat hat eine Frage falsch, unvollständig oder irreführend beantwortet
+labels: [antwort]
+body:
+  - type: textarea
+    id: frage
+    attributes:
+      label: Frage
+      description: Die Frage genau so, wie du sie gestellt hast
+    validations:
+      required: true
+  - type: textarea
+    id: antwort
+    attributes:
+      label: Antwort von DataChat
+      description: Die erste Zeile und die betroffenen Stichpunkte reichen. Gern auch den Rechenweg (SQL) aus der Antwortkarte.
+    validations:
+      required: true
+  - type: textarea
+    id: erwartet
+    attributes:
+      label: Was wäre richtig gewesen?
+      description: Erwarteter Wert oder Aussage und wie du ihn ermittelt hast
+    validations:
+      required: true
+  - type: input
+    id: modell
+    attributes:
+      label: Anbieter und Modell
+      placeholder: z. B. OpenRouter, deepseek/deepseek-v4.1-flash-1214
+  - type: textarea
+    id: daten
+    attributes:
+      label: Daten
+      description: Art der Datei, Tabellen und Spalten, die eine Rolle spielen. Keine vertraulichen Daten hochladen.

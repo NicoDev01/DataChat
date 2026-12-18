@@ -1,0 +1,18 @@
+name: Fehler oder Idee
+description: Absturz, Importfehler, Darstellungsfehler oder Verbesserungsvorschlag
+body:
+  - type: textarea
+    id: beschreibung
+    attributes:
+      label: Was ist passiert oder was wünschst du dir?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+  - type: input
+    id: umgebung
+    attributes:
+      label: Start über
+      placeholder: Docker, start.ps1, start.sh oder manuell; Betriebssystem

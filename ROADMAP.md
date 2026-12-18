@@ -95,10 +95,12 @@ Erst nötig, wenn DataChat auf einem geteilten Server läuft. Lokal genügt der 
 
 ## Phase 5: Veröffentlichung
 
-- [ ] **5.1 Lizenz wählen** und LICENSE anlegen. Abhängigkeiten auf verträgliche Lizenzen prüfen.
-- [ ] **5.2 README auf die Zielgruppe ausrichten.** Für wen DataChat gedacht ist und für wen nicht (Firmen mit Data Warehouse und dbt sind mit WrenAI oder nao besser bedient). Dazu der Messvergleich aus 0.2 gegen einen allgemeinen Agenten.
-- [ ] **5.3 Installation mit einem Befehl** (Docker-Image oder `pipx`), Beispieldaten aus 0.6 eingebaut.
-- [ ] **5.4 Prüfsatz in CI.** `--offline` und die Tests bei jedem Push. Modellläufe von Hand vor Releases.
+- [x] **5.1 Lizenz wählen** und LICENSE anlegen. Abhängigkeiten auf verträgliche Lizenzen prüfen.
+  Erledigt 18.12.2026: MIT. Alle direkten Abhängigkeiten stehen unter MIT, BSD, ISC oder Apache-2.0; odfpy ist dreifach lizenziert und darf unter Apache-2.0 genutzt werden.
+- [x] **5.2 README auf die Zielgruppe ausrichten.** Für wen DataChat gedacht ist und für wen nicht (Firmen mit Data Warehouse und dbt sind mit WrenAI oder nao besser bedient). Dazu der Messvergleich aus 0.2 gegen einen allgemeinen Agenten.
+- [x] **5.3 Installation mit einem Befehl** (Docker-Image oder `pipx`), Beispieldaten aus 0.6 eingebaut.
+  Erledigt 18.12.2026: fertiges Image `ghcr.io/nicodev01/datachat` aus `.github/workflows/docker.yml` (amd64 und arm64), dazu `start.ps1` und `start.sh` für den Start ohne Docker. Probeinstallation von `start.ps1` aus einem frischen Klon lief ohne Fehler. Beispieldaten waren schon eingebaut.
+- [x] **5.4 Prüfsatz in CI.** `--offline` und die Tests bei jedem Push. Modellläufe von Hand vor Releases.
 - [ ] **5.5 Optional: DataChat als MCP-Server.** Kennzahlen, Prüfregeln und Datenqualität als Werkzeuge für andere Agenten bereitstellen. Dann nutzt auch Claude Code die geprüften Definitionen, und DataChat wird zur verlässlichen Datenschicht statt zur Konkurrenz. Erst sinnvoll nach Phase 1 und 2.
 
 ## Reihenfolge

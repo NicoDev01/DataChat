@@ -13,7 +13,8 @@ Läuft lokal auf dem eigenen Rechner. Die KI bekommt Spaltenprofile, kleine Stam
 ![React](https://img.shields.io/badge/React_18-20232A?logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![ECharts](https://img.shields.io/badge/Apache_ECharts-AA344D?logo=apacheecharts&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-120_bestanden-2E7D32)
+[![Tests](https://github.com/NicoDev01/DataChat/actions/workflows/tests.yml/badge.svg)](https://github.com/NicoDev01/DataChat/actions/workflows/tests.yml)
+[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-blue)](LICENSE)
 
 <img src="docs/screenshots/answer.png" alt="DataChat beantwortet eine Frage zu Umsatz je Produktkategorie und Region mit einem gestapelten Balkendiagramm" width="100%">
 
@@ -85,7 +86,7 @@ flowchart TD
 
 ## Qualität messen
 
-Neben den automatisierten Tests gibt es einen Prüfsatz mit bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er enthält 64 Fragen zu drei Datensätzen: kleinen synthetischen Filialdaten im Code, einer Firmendatenbank (WeserTech) und einem AdventureWorks-Export. Die richtigen Werte rechnet er per eigener SQL-Abfrage aus. Dann stellt er die Fragen an ein oder mehrere Modelle und prüft die Antworttexte.
+Neben den automatisierten Tests gibt es einen Prüfsatz mit bekannter Wahrheit ([backend/eval_real.py](backend/eval_real.py)). Er enthält 83 Fragen zu drei Datensätzen: kleinen synthetischen Filialdaten im Code, einer Firmendatenbank (WeserTech) und einem AdventureWorks-Export. Die richtigen Werte rechnet er per eigener SQL-Abfrage aus. Dann stellt er die Fragen an ein oder mehrere Modelle und prüft die Antworttexte.
 
 Die Fragen decken Summen, Filter, Quoten, JOINs, Lagemaße, Zeiträume, Ranglisten, Statistik, Datenqualität, Fachregeln, Folgefragen, falsche Annahmen, mehrdeutige und unbeantwortbare Fragen ab. Ein Teil der Prüfungen sind Fallen: Die Antwort fällt durch, wenn sie eine durch einen JOIN vervielfachte Summe oder einen ungewichteten Durchschnitt von Einzelquoten als Ergebnis nennt, einen Betrag erfindet, obwohl die Daten fehlen, oder einen Jahresvergleich mit unvollständigem letztem Monat ohne Einschränkung an den Anfang stellt.
 
@@ -101,7 +102,7 @@ Läufe vom 17. Dezember 2026 im Modus „Schnell“ über OpenRouter, jede Frage
 
 Über alle drei Modelle besteht DataChat 549 von 576 Einzelantworten (95 %), der allgemeine Agent 515 (89 %). DataChat kostet dafür etwa das 2,5-Fache und braucht etwa doppelt so lange. Deutlich besser ist DataChat bei Datenqualität (abgeschnittener Export, Widerspruch zwischen Profil- und Auftragsumsatz), beim Jahresvergleich mit unvollständigem Dezember, beim Signifikanztest und bei mehrdeutigen Fragen. Schwächer bleibt es bei der Frage mit falscher Annahme zur Rückweisungsquote 2014: Es widerspricht inzwischen meist richtig, rechnet die Quote aber über andere Monate als die Referenz.
 
-Vor den Regeln aus 2.4 lag DataChat bei 531 von 576 (92 %). Die Regeln sind an Fehlern dieses Prüfsatzes entstanden. Ein Teil des Gewinns kann deshalb auf genau diese Fragen zugeschnitten sein; belastbar wird der Vorsprung erst mit neuen Fällen, die beim Schreiben der Regeln nicht bekannt waren.
+Vor den Regeln aus 2.4 lag DataChat bei 531 von 576 (92 %). Die Regeln sind an Fehlern dieses Prüfsatzes entstanden. Ein Teil des Gewinns kann deshalb auf genau diese Fragen zugeschnitten sein. Deshalb gibt es zusätzlich 14 zurückgehaltene Fragen (H01 bis H14), die beim Schreiben der Regeln nicht bekannt waren und aus deren Fehlern keine Regeln entstehen. Bei den ersten zwölf bestand DataChat mit DeepSeek V4.1 Flash 1214 34 von 36 Antworten, der allgemeine Agent 32 von 36.
 
 ```powershell
 cd backend
@@ -115,7 +116,28 @@ cd backend
 
 ## Schnellstart
 
-Voraussetzungen: Python 3.12, Node.js 22 und [uv](https://docs.astral.sh/uv/).
+**Mit Docker** (ohne weitere Installation):
+
+```bash
+docker run -p 127.0.0.1:8080:8080 -v datachat-data:/app/data ghcr.io/nicodev01/datachat
+```
+
+Dann http://127.0.0.1:8080 öffnen. Das Image wird bei jedem Push auf `main` neu gebaut (amd64 und arm64). Für Ollama auf demselben Rechner als Adresse `http://host.docker.internal:11434/v1` eintragen.
+
+**Ohne Docker:** Voraussetzungen sind [uv](https://docs.astral.sh/uv/) und Node.js 22. Python 3.12 holt uv bei Bedarf selbst. Das Skript richtet beim ersten Start alles ein, baut die Oberfläche und öffnet den Browser.
+
+```powershell
+git clone https://github.com/NicoDev01/DataChat.git
+cd DataChat
+powershell -ExecutionPolicy Bypass -File start.ps1
+```
+
+Unter macOS und Linux statt der letzten Zeile `./start.sh`.
+
+Nach dem Start auf **Mit Beispieldaten starten** klicken und den KI-Anbieter über das Zahnrad oben rechts eintragen. Mit DeepSeek V4.1 Flash 1214 über OpenRouter kosteten Fragen im Prüfsatz meist unter 0,01 $, offene Fragen etwa 0,01 bis 0,02 $.
+
+<details>
+<summary>Manuell einrichten</summary>
 
 ```powershell
 # 1. Python-Umgebung
@@ -131,14 +153,9 @@ cd backend
 ../.venv/Scripts/uvicorn.exe main:app --port 8090
 ```
 
-Dann http://127.0.0.1:8090 öffnen, auf **Mit Beispieldaten starten** klicken und den KI-Anbieter über das Zahnrad oben rechts eintragen. Alternativ `backend/.env` nach [backend/.env.example](backend/.env.example) anlegen.
+Dann http://127.0.0.1:8090 öffnen. Die Einstellungen lassen sich statt im Browser auch in `backend/.env` nach [backend/.env.example](backend/.env.example) eintragen. Das Docker-Image selbst bauen: `docker build -t datachat .`
 
-**Mit Docker:**
-
-```bash
-docker build -t datachat .
-docker run -p 8080:8080 -v datachat-data:/app/data datachat
-```
+</details>
 
 **Entwicklung:**
 
@@ -156,6 +173,22 @@ PYTHONPATH=backend .venv/Scripts/pytest.exe -q backend/tests   # Backend-Tests
 | Ollama | Vollständig offline, kein Schlüssel nötig | `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` |
 
 Alle Werte lassen sich auch im Browser ändern. Sie werden in `backend/data/settings.json` gespeichert, das nicht im Repository landet.
+
+## Grenzen
+
+- DataChat ist ein Hobbyprojekt. Antworten können falsch sein. Die Belegprüfung zeigt eine Warnung, wenn eine genannte Zahl in keinem Rechenergebnis steht, erkennt aber nicht jeden Fehler, etwa eine falsch gewählte Vergleichsbasis.
+- Offene Fragen wie „Welche Entscheidungen lassen sich ableiten?“ gelingen seltener als konkrete Fragen nach Summen, Quoten oder Vergleichen. Der Prüfsatz misst sie bisher nur grob.
+- Oberfläche, Prompts und Antworten sind auf Deutsch.
+- Gedacht für einen Nutzer auf dem eigenen Rechner, nicht als Server für viele Nutzer.
+- Gedacht für Excel-Listen und Datenbankexporte ohne eigenes Datenteam. Wer ein Data Warehouse mit dbt und einer gepflegten semantischen Schicht hat, ist mit Werkzeugen wie [WrenAI](https://github.com/Canner/WrenAI) besser bedient.
+
+## Feedback und Mitmachen
+
+Fehler und Ideen bitte als [Issue](https://github.com/NicoDev01/DataChat/issues/new/choose) melden. Am meisten hilft eine falsche Antwort mit Frage, erwartetem Wert und Modell. Wenn du DataChat in einer Firma oder für ein eigenes Projekt nutzt, freue ich mich über eine kurze Nachricht als Issue mit dem Typ „Erfahrungsbericht“.
+
+## Lizenz
+
+[MIT](LICENSE). Du darfst DataChat frei nutzen, ändern und weitergeben, auch kommerziell, solange der Lizenzhinweis erhalten bleibt.
 
 ## Projektstruktur
 
