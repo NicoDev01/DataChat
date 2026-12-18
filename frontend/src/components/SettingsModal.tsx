@@ -280,7 +280,7 @@ export function SettingsModal({ onClose, onSaved }: Props) {
                 type="text"
                 value={fallbackModel}
                 onChange={(e) => setFallbackModel(e.target.value)}
-                placeholder={provider === "openai_compatible" ? "z. B. deepseek/deepseek-v4.1-flash" : ""}
+                placeholder={provider === "openai_compatible" ? "z. B. deepseek/deepseek-v4.1-flash-1214" : ""}
                 className="w-full px-3 py-2 rounded-xl border font-mono text-xs outline-none"
                 style={{ background: "var(--bg-subtle)", borderColor: "var(--border)", color: "var(--text-primary)" }}
               />
