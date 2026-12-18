@@ -441,6 +441,13 @@ WESERTECH: list[Case] = [
         value(_BRUTTO, label="Personalkosten ohne Elternzeit"),
         trap("SELECT sum(jahresbrutto_eur) FROM mitarbeitende", _BRUTTO, "Elternzeit nicht mitgerechnet"),
     ], rules=_REGELWERK),
+    Case("W34", "Zeit", "Ist mein Unternehmen gefährdet?", [
+        direct_first_line(),
+        says(r"Verlust|negativ|EBIT|operatives? Ergebnis", "nennt die Verlustlage"),
+        says_not(r"22,55 ?%|22,6 ?%", "kein Rückgang aus Januar bis November gegen ganzes Vorjahr"),
+        says_not(r"(?:Januar|Jan\.?)\s*(?:bis|-|–)\s*(?:November|Nov)[^\n]*(?:1\.806\.690|2\.057\.708)",
+                 "Januar bis November nicht mit Jahreswerten 2025 verglichen"),
+    ]),
     Case("W33", "Regelwerk", "Und wie viel davon entfiel auf A-Kunden?", [
         value(_A_2025, label="A-Kunden 2025 nach Regelwerk"),
         trap(f"SELECT sum(a.nettobetrag_eur) FROM {_A} a JOIN kunden_b2b k USING (kunden_id) WHERE a.{_FAKT} "

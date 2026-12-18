@@ -132,12 +132,33 @@ def _build_tools() -> list[dict[str, Any]]:
         },
         {
             "type": "function",
+            "name": "compare_periods",
+            "description": (
+                "Vergleicht addierbare Kennzahlen (Umsatz, Kosten, Ergebnis, Menge) des letzten Jahres mit dem Vorjahr "
+                "über dieselben Monate. Ist das letzte Jahr unvollständig, schneidet das Werkzeug beide Jahre auf die "
+                "vollständigen Monate (z. B. Januar bis November). Für jeden Vorjahresvergleich verwenden."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {"type": "string", "description": "SELECT mit Datumsspalte und Wertspalten, Zeilen oder Monatswerte beider Jahre, ohne Jahresfilter auf Monate."},
+                    "date": {"type": "string", "description": "Datums- oder Monatsspalte."},
+                    "values": {"type": "array", "items": {"type": "string"}, "description": "Wertspalten, die summiert werden."},
+                    "unit": {"type": "string", "description": "z. B. €."},
+                    "purpose": purpose,
+                    "title": title,
+                },
+                "required": ["sql", "date", "values"],
+            },
+        },
+        {
+            "type": "function",
             "name": "run_python",
             "description": (
                 "Sicheres Python mit pd, np, stats (scipy.stats), math, statistics und query(sql) -> DataFrame "
                 "(read-only, max. 50.000 Zeilen, große Tabellen vorher in SQL aggregieren). Importierbar: "
                 "statsmodels.api as sm, statsmodels.formula.api as smf, sklearn. Helfer: result_df, result_test = "
-                "compare_groups(df, wert, gruppe, unit=...) oder compare_shares(df, ja_nein, gruppe), decompose_change. Keine Datei-, Netz- oder "
+                "compare_groups(df, wert, gruppe, unit=...) oder compare_shares(df, ja_nein, gruppe), decompose_change, compare_periods. Keine Datei-, Netz- oder "
                 "Prozesszugriffe. Ergebnis in result_df (DataFrame) und/oder result_metrics (dict)."
             ),
             "parameters": {
@@ -200,7 +221,8 @@ def _build_system_instruction(meta: dict[str, Any]) -> str:
         "WERKZEUGE:\n"
         "- `run_sql` ist der Standard. Monatsprognosen über forecast_months; wird sie abgelehnt, erfinde keine eigene.\n"
         "- `compare_groups` für jede Frage, ob sich Gruppen wirklich unterscheiden. `decompose_change` für Ursachen "
-        "einer Veränderung zwischen zwei Zeiträumen. `run_python` für alles darüber hinaus (Korrelation, Regression "
+        "einer Veränderung zwischen zwei Zeiträumen. `compare_periods` für jeden Vergleich mit dem Vorjahr: Nenne "
+        "dort nur seine Werte und seinen Zeitraum, nie einen Jahreswert aus einer anderen Abfrage. `run_python` für alles darüber hinaus (Korrelation, Regression "
         "mit statsmodels, Cluster mit sklearn, Kohorten, Simulation).\n"
         "- `inspect_column`, wenn Schreibweisen unklar sind oder ein Filter 0 Zeilen liefert.\n"
         "- Bei offenen Fragen 2 bis 4 sich ergänzende Ergebnisse mit is_final=true und fachlichem Titel. Prüf- und "
@@ -239,7 +261,8 @@ def _build_system_instruction(meta: dict[str, Any]) -> str:
         "Aufträge). Widersprechen sie sich, sag es und ziehe keine Schlüsse, die davon abhängen.\n"
         "- Statistik für Entscheider: zuerst Bedeutung und Größe des Unterschieds in der Einheit der Kennzahl, dann "
         "ob Zufall ihn erklären kann. Urteil und Zahlen aus result_test übernehmen. Nicht signifikant heißt nicht "
-        "gleich (max_plausible_diff nennen), signifikant mit winzigem Effekt ist praktisch unbedeutend. Fachbegriffe "
+        "gleich: übernimm sinngemäß den Satz aus summary, dass sich ein Unterschied bis zu max_plausible_diff nicht "
+        "ausschließen lässt, signifikant mit winzigem Effekt ist praktisch unbedeutend. Fachbegriffe "
         "nur im letzten Stichpunkt **Statistik:**.\n"
         "- Fehlt eine wesentliche Definition, frag nach. Annahmen kennzeichnen, Empfehlungen von Befunden trennen.\n"
         "- Bei Fragen nach Auffälligkeiten jede Merkmalsspalte prüfen (Bewertung, Konditionen, Mengen, Termine), nicht "
@@ -431,6 +454,18 @@ def _decompose_code(args: dict[str, Any]) -> str:
     extra = "".join(f", {k}={str(args[k])!r}" for k in ("before", "after") if args.get(k))
     return (f"df = query({sql!r})\nresult_df, result_metrics = decompose_change(df, {period!r}, {segment!r}, "
             f"{value!r}, unit={str(args.get('unit') or '')!r}{extra})\n")
+
+
+def _periods_code(args: dict[str, Any], meta: dict[str, Any]) -> str:
+    """Python für den Vorjahresvergleich. Das Datenende kommt aus allen Tabellen der Sitzung, weil Monatstabellen
+    ihr Ende selbst nicht zeigen (2026-12-01 steht für einen Dezember, der am 3. endet)."""
+    sql, date_col = str(args.get("sql") or ""), str(args.get("date") or "")
+    values = args.get("values") or []
+    values = [values] if isinstance(values, str) else [str(v) for v in values]
+    ends = sorted({str(c["max"])[:10] for t in meta.get("profile", {}).get("tables", []) for c in t.get("columns", [])
+                   if c.get("is_temporal") and c.get("max") and str(c["max"])[8:10] not in ("", "01")})
+    return (f"df = query({sql!r})\nresult_df, result_metrics = compare_periods(df, {date_col!r}, {values!r}, "
+            f"unit={str(args.get('unit') or '')!r}, end={ends!r})\n")
 
 
 _COMPARE_SAMPLE = 50_000  # Grenze von query() in der Python-Sandbox
@@ -1085,6 +1120,10 @@ def stream_analysis(
                 # Läuft über die Python-Sandbox, damit Rechnung und Code wie bei run_python nachvollziehbar bleiben.
                 fargs = {"code": _compare_code(fargs), "title": fargs.get("title"), "is_final": True,
                          "purpose": str(fargs.get("purpose") or "Gruppenvergleich mit Signifikanzprüfung")}
+                fname = "run_python"
+            if fname == "compare_periods":
+                fargs = {"code": _periods_code(fargs, meta), "title": fargs.get("title") or "Vergleich mit dem Vorjahr",
+                         "is_final": True, "purpose": str(fargs.get("purpose") or "Vorjahresvergleich über dieselben Monate")}
                 fname = "run_python"
             waterfall = fname == "decompose_change"
             if waterfall:

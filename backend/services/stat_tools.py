@@ -342,3 +342,57 @@ def decompose_change(df: pd.DataFrame, period: str, segment: str, value: str, un
     if abs(total_old) > 1e-12:
         metrics["veraenderung_pct"] = round(total / total_old * 100, 2)
     return result, metrics
+
+
+_MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+           "November", "Dezember"]
+
+
+def compare_periods(df: pd.DataFrame, date: str, values: list[str] | str, unit: str = "",
+                    end=None) -> tuple[pd.DataFrame, dict]:
+    """Vergleicht das letzte Jahr mit dem Vorjahr über dieselben Monate.
+
+    Endet das letzte Jahr vor dem 29. Dezember, zählen in beiden Jahren nur die vollständigen Monate davor
+    (Daten bis 3. Dezember: Januar bis November). `end` ist das Datenende aus den Tabellen der Sitzung, auch
+    als Liste; Monatstabellen speichern Monate als Monatsersten und zeigen ihr Ende selbst nicht.
+    """
+    values = [values] if isinstance(values, str) else list(values)
+    for col in [date, *values]:
+        if col not in df.columns:
+            raise ValueError(f"Spalte '{col}' fehlt im Ergebnis. Vorhanden: {', '.join(map(str, df.columns))}")
+    stamps = pd.to_datetime(df[date], errors="coerce")
+    data = df.assign(_d=stamps).dropna(subset=["_d"])
+    year = int(data["_d"].dt.year.max())
+    if not (data["_d"].dt.year == year - 1).any():
+        raise ValueError(f"Für den Vergleich fehlen Daten aus {year - 1}.")
+    monthly = bool((data["_d"].dt.day == 1).all())
+    ends = [pd.Timestamp(e) for e in ([] if end is None else [end] if isinstance(end, str) else end)]
+    own = data.loc[data["_d"].dt.year == year, "_d"].max()
+    candidates = [e for e in ends + ([] if monthly else [own]) if e.year == year and e.day != 1]
+    if candidates:
+        last = max(candidates)
+        months = 12 if last.month == 12 and last.day >= 29 else last.month - 1
+    else:  # Monatswerte ohne bekanntes Ende: vorhandene Monate gelten als vollständig
+        last, months = own, own.month
+    if months == 0:
+        if monthly:
+            raise ValueError(f"Die Daten aus {year} reichen nur bis {last:%Y-%m-%d}: kein vollständiger Monat.")
+        keep = (data["_d"].dt.month == 1) & (data["_d"].dt.day <= last.day)
+        period = f"1. bis {last.day}. Januar"
+    else:
+        keep = data["_d"].dt.month <= months
+        period = "ganzes Jahr" if months == 12 else "Januar" if months == 1 else f"Januar bis {_MONTHS[months - 1]}"
+    data = data[keep & data["_d"].dt.year.isin([year - 1, year])]
+    sfx = _UNIT_SUFFIX.get(unit.strip().lower(), "")
+    rows = []
+    for col in values:
+        sums = pd.to_numeric(data[col], errors="coerce").groupby(data["_d"].dt.year).sum()
+        old, new = float(sums.get(year - 1, 0.0)), float(sums.get(year, 0.0))
+        rows.append({"kennzahl": _label(col), "zeitraum": period, f"jahr_{year - 1}{sfx}": round(old, 2),
+                     f"jahr_{year}{sfx}": round(new, 2), "veraenderung" + sfx: round(new - old, 2),
+                     "veraenderung_pct": round((new - old) / old * 100, 2) if abs(old) > 1e-12 else None})
+    note = (f"Verglichen werden {period} {year - 1} und {year}"
+            + ("" if months == 12 else f", weil die Daten aus {year} am {last:%Y-%m-%d} enden") + ". "
+            "Im Vorjahresvergleich nur diese Werte nennen, keine Jahreswerte aus anderen Abfragen.")
+    return pd.DataFrame(rows), {"zeitraum": period, "vorjahr": year - 1, "jahr": year,
+                                "daten_ende": f"{last:%Y-%m-%d}", "hinweis": note}

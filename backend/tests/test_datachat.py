@@ -2164,3 +2164,58 @@ def test_wrong_numbers_at_step_limit_are_rewritten_from_results(monkeypatch):
     msg = agent.run_analysis(meta["session_id"], meta, "Summe?", client=object())
     assert msg["answer"] == "**Die Summe beträgt 6,00 €.**" and len(fresh) == 1
     assert "Nicht durch die Rechenergebnisse belegt" not in (msg.get("warning") or "")
+
+
+def test_compare_periods_cuts_both_years_to_the_same_months():
+    from services.stat_tools import compare_periods
+    months = pd.date_range("2025-01-01", "2026-12-01", freq="MS")
+    df = pd.DataFrame({"monat": months, "umsatz": [100.0] * 11 + [500.0] + [90.0] * 11 + [5.0]})
+    table, metrics = compare_periods(df, "monat", ["umsatz"], unit="€", end="2026-12-03")
+    row = table.iloc[0]
+    assert metrics["zeitraum"] == "Januar bis November"
+    assert row["jahr_2025_eur"] == 1100.0 and row["jahr_2026_eur"] == 990.0
+    assert row["veraenderung_eur"] == -110.0 and row["veraenderung_pct"] == -10.0
+
+
+def test_compare_periods_uses_full_years_when_the_last_year_is_complete():
+    from services.stat_tools import compare_periods
+    days = pd.date_range("2024-01-01", "2025-12-31", freq="D")
+    df = pd.DataFrame({"datum": days, "menge": 1.0})
+    table, metrics = compare_periods(df, "datum", ["menge"], end="2025-12-31")
+    assert metrics["zeitraum"] == "ganzes Jahr"
+    assert table.iloc[0]["jahr_2024"] == 366.0 and table.iloc[0]["jahr_2025"] == 365.0
+
+
+def test_compare_periods_on_daily_data_ending_mid_month_uses_complete_months():
+    from services.stat_tools import compare_periods
+    days = pd.date_range("2025-01-01", "2026-03-10", freq="D")
+    df = pd.DataFrame({"datum": days, "menge": 1.0})
+    table, metrics = compare_periods(df, "datum", ["menge"], end="2026-03-10")
+    assert metrics["zeitraum"] == "Januar bis Februar"
+    assert table.iloc[0]["jahr_2025"] == 59.0 and table.iloc[0]["jahr_2026"] == 59.0
+
+
+def test_agent_offers_compare_periods_with_data_end_from_the_session():
+    from services import agent
+    assert any(t["name"] == "compare_periods" for t in agent._build_tools())
+    meta = {"profile": {"tables": [
+        {"name": "auftraege", "columns": [{"name": "auftragsdatum", "is_temporal": True, "max": "2026-12-03"},
+                                          {"name": "lieferdatum", "is_temporal": True, "max": "2027-01-20"}]},
+        {"name": "monate", "columns": [{"name": "monat", "is_temporal": True, "max": "2026-12-01"}]}]}}
+    code = agent._periods_code({"sql": "SELECT monat, umsatz FROM monate", "date": "monat", "values": ["umsatz"],
+                                "unit": "€"}, meta)
+    assert "'2026-12-03'" in code and "compare_periods(" in code
+
+
+def test_compare_periods_runs_in_the_sandbox():
+    from services import agent
+    from services.python_sandbox import execute_safe_python
+    rows = "\n".join(f"{m:%Y-%m-%d},{v}" for m, v in zip(pd.date_range("2025-01-01", "2026-12-01", freq="MS"),
+                                                          [100] * 11 + [500] + [90] * 11 + [5]))
+    meta = create_session_from_files([("monate.csv", ("monat,umsatz_eur\n" + rows).encode())])
+    code = agent._periods_code({"sql": "SELECT monat, umsatz_eur FROM monate", "date": "monat", "values": ["umsatz_eur"],
+                                "unit": "€"}, {"profile": {"tables": [{"name": "x", "columns": [
+                                    {"name": "d", "is_temporal": True, "max": "2026-12-03"}]}]}})
+    res = execute_safe_python(meta["session_id"], code)
+    assert not res.error, res.error
+    assert res.rows[0][2:6] == [1100.0, 990.0, -110.0, -10.0]

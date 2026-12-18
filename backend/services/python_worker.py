@@ -138,6 +138,7 @@ def main() -> None:
         "compare_groups": stat_tools.compare_groups,
         "compare_shares": stat_tools.compare_shares,
         "decompose_change": stat_tools.decompose_change,
+        "compare_periods": stat_tools.compare_periods,
     }
 
     stdout_buf = io.StringIO()
